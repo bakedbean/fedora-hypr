@@ -234,3 +234,11 @@ each adapted file says so in its header. Everything else is under `LICENSE`.
 
 _(Verification on Framework 12 hardware is tracked as a follow-on task; this section will be filled in
 with any hardware-specific findings — e.g. required kernel args — once that pass is done.)_
+
+## Framework 16 notes
+
+- **Fingerprint reader** (Goodix MOC, USB `27c6:609c`, firmware `01000334`): works out of the box with the
+  image's fprintd. Enrol with `fh-setup-fingerprint`; until a finger is enrolled every prompt silently falls
+  back to the password, which looks as if the reader is not detected. `fprintd-list $USER` shows the sensor
+  and what is enrolled; `fwupdmgr get-devices` shows its firmware. Logging in at tuigreet with a fingerprint
+  leaves the GNOME keyring locked (it needs the password to unlock), so apps may ask for the keyring password.
