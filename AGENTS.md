@@ -10,8 +10,9 @@ bitten us*.
 A Fedora **bootc** (image-mode) desktop that boots into an opinionated **Hyprland**
 session (branded HYPEDORA). The whole OS is defined by this repo: `Containerfile` → OCI image →
 `ghcr.io/bakedbean/fedora-hypr:44` → installed with `bootc install`, updated with
-`bootc upgrade`, rolled back with `bootc rollback`. Target hardware is a Framework 12
-(Intel); proving ground is an external USB drive and a QEMU VM.
+`bootc upgrade`, rolled back with `bootc rollback`. Target hardware is the author's two
+laptops, a Framework 12 (Intel) and a Framework 16 (AMD), both running the same image; proving ground
+is an external USB drive and a QEMU VM. Hardware support must not be specific to either one.
 
 Design authority, in order: `docs/superpowers/specs/2026-09-20-fedora-hypr-design.md`
 (the spec) → `docs/superpowers/plans/2026-09-20-fedora-hypr.md` (the plan; parts of it
@@ -631,10 +632,15 @@ Done and verified in the VM: first boot (user, theme render, Flatpaks in backgro
 Hyprland session with Waybar/wallpaper/mako/Walker/SwayOSD/polkit, in-session password change,
 theme switching, sshd off. CI publishes to ghcr.
 
-Not yet verified (needs the Framework 12): Wi-Fi via impala, brightness/volume keys, suspend/resume,
-fingerprint (`fh-setup-fingerprint`; PAM `with-fingerprint` is enabled), touchpad gestures, Flatpak
+Verified on the Framework 16 (2026-12-11): fingerprint. Goodix MOC sensor `27c6:609c` (firmware
+`01000334`) works with the image's stock fprintd/libfprint, PAM `with-fingerprint` and hyprlock's
+`fingerprint:enabled`; nothing beyond enrolling with `fh-setup-fingerprint` was needed. A sensor that
+"does nothing" is almost always one with no finger enrolled (`fprintd-list $USER`).
+
+Not yet verified on hardware: Wi-Fi via impala, brightness/volume keys, suspend/resume,
+fingerprint on the Framework 12, touchpad gestures, Flatpak
 app class names in `default/hypr/apps/*.lua` (1Password/LocalSend may differ under Flatpak),
-`bootc upgrade` → `bootc rollback` round trip, the Plymouth splash on a real boot (see "Boot splash"). Record hardware findings under "Framework 12 notes" in README.
+`bootc upgrade` → `bootc rollback` round trip, the Plymouth splash on a real boot (see "Boot splash"). Record hardware findings under "Framework 12 notes" / "Framework 16 notes" in README.
 
 Known deferred minors: `fh-brightness-display-apple` needs unpackaged `asdcontrol`; keybindings viewer
 (`SUPER K`) sizing; Waybar weather polls wttr.in every 60 s; no headless parse check for
