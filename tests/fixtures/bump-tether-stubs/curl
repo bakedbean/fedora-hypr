@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Stub curl: the releases API answers with $STUB_API (a file; STUB_API_FAIL=1 fails it), a release
+# download writes "rpm-<version>" (or "corrupt" for STUB_CORRUPT=<version>) to the -o file, and
+# fails for STUB_DL_FAIL=<version>.
+out='' url=''
+while (($#)); do case $1 in -o) out=$2; shift 2 ;; https://*) url=$1; shift ;; *) shift ;; esac; done
+case $url in
+  https://api.github.com/*) [[ -z ${STUB_API_FAIL:-} ]] || exit 22; cat "$STUB_API" ;;
+  */releases/download/v*)
+    v=${url##*/tether-}; v=${v%-1.x86_64.rpm}
+    [[ $v != "${STUB_DL_FAIL:-}" ]] || exit 22
+    if [[ $v == "${STUB_CORRUPT:-}" ]]; then printf corrupt >"$out"; else printf 'rpm-%s' "$v" >"$out"; fi ;;
+  *) echo "curl stub: unexpected url $url" >&2; exit 99 ;;
+esac

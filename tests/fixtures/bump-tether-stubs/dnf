@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# Stub dnf install: the RPM's version comes from the stub file's content ("rpm-<v>");
+# STUB_DNF="<v>:deps <v>:infra …" makes that version fail like an unresolvable dependency or like
+# a repo/network failure; any other version installs.
+rpm=${*: -1}; v=$(<"$rpm"); v=${v#rpm-}
+for e in ${STUB_DNF:-}; do
+  [[ ${e%%:*} == "$v" ]] || continue
+  case ${e#*:} in
+    deps)  printf 'Failed to resolve the transaction:\nProblem: conflicting requests\n  - nothing provides libssl.so.4()(64bit) needed by tether-%s\n' "$v" >&2; exit 1 ;;
+    infra) echo "Curl error (6): Could not resolve host: mirrors.fedoraproject.org" >&2; exit 1 ;;
+  esac
+done

@@ -31,7 +31,7 @@ RUN dnf install -y binutils tar xz && dnf clean all \
 
 # --- Stage 3: tether (iPhone bridge, github.com/zackb/tether), not packaged for Fedora.
 # Pinned upstream release RPM, hash-checked; installed (with its deps) by build/12-tether.sh.
-# Bumped weekly by CI (tools/bump-tether.sh, `make bump-tether`): latest release + its x86_64 RPM digest.
+# Bumped weekly by CI (tools/bump-tether.sh, `make bump-tether`): newest release that installs on this Fedora.
 FROM registry.fedoraproject.org/fedora:44@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7 AS tether-fetch
 ARG TETHER_VERSION=0.3.2
 ARG TETHER_SHA256=9d76da5f00449e4ccd6092fd63ce87404b1ab1a0e86a0ebc8b7d68663cfd19d9

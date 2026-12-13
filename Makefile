@@ -3,7 +3,7 @@ TAG     ?= $(shell sed -n 's#^FROM ghcr.io/ublue-os/base-main:\([0-9]*\).*#\1#p'
 REMOTE  ?= ghcr.io/bakedbean/fedora-hypr
 PODMAN  ?= podman
 
-.PHONY: build shell check push vm test-migrate bump-base bump-tether
+.PHONY: build shell check push vm test-migrate test-tools bump-base bump-tether
 
 # NOTIFY_SOCKET leaks from the Hyprland session (uwsm's compositor unit is Type=notify) into
 # every terminal; crun then bind-mounts its directory into the build container and the
@@ -26,6 +26,10 @@ vm: build
 
 test-migrate:
 	bash tests/migrate_test.sh
+
+# host-side, no network: tools/bump-tether.sh against stub curl/dnf/container engine
+test-tools:
+	bash tests/bump_tether_test.sh
 
 # re-pin the Containerfile's FROM digests to what the tags resolve to now (CI does this weekly)
 bump-base:

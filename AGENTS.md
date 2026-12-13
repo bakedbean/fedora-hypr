@@ -61,13 +61,14 @@ tests/hypr_binds.lua       evaluates hyprland.lua against a recording `hl` stub;
 tests/fixtures/update-stubs/  stub sudo/skopeo for fh-update-available's behavioural checks in check.sh
 tests/hypr_autostart.lua   same stub idea for hl.exec_cmd: prints each command as load- or hyprland.start-time (check.sh)
 tests/migrate_test.sh      HOST-side test of tools/migrate-home.sh on a fabricated home (make test-migrate)
+tests/bump_tether_test.sh  HOST-side test of tools/bump-tether.sh with stub curl/dnf/engine (tests/fixtures/bump-tether-stubs; make test-tools)
 tools/migrate-home.sh      copies the author's old home onto a target drive (see "Migrating a home")
 tools/bump-base.sh         re-pins the Containerfile FROM digests (weekly CI run commits the result; `make bump-base` locally)
 tools/bump-tether.sh       re-pins tether to the newest release that installs on the image's Fedora (weekly CI; `make bump-tether`)
 tools/gen-plymouth-logo.py regenerates the HYPEDORA logo.png from the upstream wordmark (see "Boot splash")
 tools/gen-screensaver-logo.py  regenerates logo.txt (half-block ASCII) reusing gen-plymouth-logo.py's glyph code (see "Screensaver")
 vm.sh / make vm            QEMU smoke test (see Debugging)
-.github/workflows/build.yml  test-migrate (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases + tether and commits)
+.github/workflows/build.yml  test-migrate + test-tools (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases + tether and commits)
 ```
 
 Three layers, keep them separate:
@@ -431,10 +432,22 @@ after a bump is incremental (~2 min cold). The stage does not ship; only the two
 release RPM pinned by `ARG TETHER_VERSION`/`TETHER_SHA256`, copied into `/ctx` and installed by
 `build/12-tether.sh` in its own layer (dnf pulls `bluez-obexd` etc.), so a bump doesn't re-run the package
 layer. The weekly CI run bumps it with `tools/bump-tether.sh` (`make bump-tether`), which takes the newest
-release whose RPM **installs** — a real `dnf install` in the tether-fetch stage's pinned `fedora:44` — not
-simply the latest: upstream builds on the newest Fedora, and from 0.3.3 links OpenSSL 4 and FFmpeg 8
-(`libssl.so.4`, `libavcodec.so.63`), which F44 lacks, so the pin holds at 0.3.2 until the image moves to
-F45, and then catches up by itself. Releases with no x86_64 RPM are skipped; it never moves backwards. Its setup is image-owned: `tetherd.service` is `--global` enabled (it finds the compositor itself
+release whose RPM **installs** — downloaded, hash-checked and `dnf install`ed in the tether-fetch stage's
+pinned `fedora:44` — not simply the latest: upstream builds on the newest Fedora, and from 0.3.3 links
+OpenSSL 4 and FFmpeg 8 (`libssl.so.4`, `libavcodec.so.63`), which F44 lacks, so the pin holds at 0.3.2
+until the image moves to F45 (the tether-fetch `FROM` moves with the release bump), when the next weekly
+run should pick up the newest release that installs there. Only dnf's "Failed to resolve the
+transaction" counts as "does not fit"; any other failure (API, download, digest, dnf repos) aborts with
+the pin untouched rather than settling for an older release, and CI turns that into a warning so tether
+never blocks the weekly base refresh. Never moves backwards; drafts, prereleases, non-`v<numeric>` tags
+and releases without an x86_64 RPM are ignored; it reads the newest 100 releases (one API page).
+The probe runs on plain Fedora, not base-main, so a release could still fail the real build; that build
+then fails and nothing is published, but that week's base refresh is lost too — pin it by hand
+(`ARG TETHER_VERSION`/`TETHER_SHA256`) and re-run. **Trust trade-off:** this promotes upstream releases
+without a human looking at them. The digest proves the bytes are what GitHub recorded for the upload,
+not who uploaded them, and the RPM's scriptlets run as root in the image build; `tests/check.sh` only
+checks binaries, units and system setup, not tether's behaviour. Accepted deliberately (weekly updates of
+a single-maintainer app); to go back to reviewed bumps, drop the CI step and run `make bump-tether` by hand. Its setup is image-owned: `tetherd.service` is `--global` enabled (it finds the compositor itself
 when started before it), `tether-btclass@hci0` enabled, a `bluetooth.service.d` drop-in adds `--experimental`
 (must be active before pairing or the bond lacks the LE half ANCS needs), the firewalld `public` zone gets the
 `tether` service via `firewall-offline-cmd` (writes `/etc/firewalld/zones/public.xml`; a locally edited
