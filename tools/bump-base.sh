@@ -18,4 +18,4 @@ for ref in "${refs[@]}"; do
   # `#` is safe as the sed delimiter: neither refs nor digests contain it
   sed -i -E "s#^FROM ${ref}(@sha256:[0-9a-f]+)?([[:space:]]|\$)#FROM ${ref}@${digest}\2#" Containerfile
 done
-diff -U0 "$before" Containerfile | grep '^[-+]FROM' || echo "bump-base: already current"
+{ diff -U0 "$before" Containerfile || true; } | grep '^[-+]FROM' || echo "bump-base: already current"
