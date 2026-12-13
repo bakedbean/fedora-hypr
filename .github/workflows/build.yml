@@ -13,7 +13,7 @@ on:
         default: true
 
 permissions:
-  contents: write     # weekly run commits the re-pinned base digests
+  contents: write     # weekly run commits the re-pinned base digests and tether
   packages: write
 
 # No `concurrency:` on purpose. A group would serialise builds, but GitHub keeps only ONE
@@ -79,6 +79,14 @@ jobs:
       - name: Re-pin base images to current digests
         if: env.FRESH == 'true'
         run: tools/bump-base.sh
+      # tether ships only as GitHub release assets, pinned by version + sha256; follow upstream
+      # weekly too. A release that breaks the image fails the self-check and is never committed.
+      - name: Re-pin tether to its latest release
+        if: env.FRESH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          CONTAINER: docker   # podman on the runner works too; docker is what the build uses
+        run: tools/bump-tether.sh
       # Built with BuildKit, not podman: the runner ships podman 4.9.3, whose --cache-to
       # re-commits the whole ~10 GB image after every step — each trivial COPY cost roughly a
       # minute, so most of a 17-minute build was commit and cache-push overhead around ~6
@@ -156,11 +164,11 @@ jobs:
       # digest that did not build. A push by GITHUB_TOKEN does not trigger this workflow again.
       # This `git push` can still lose a race with a human push to main during the build; it
       # then fails loudly and the pins are simply re-derived by the next weekly run.
-      - name: Commit re-pinned base digests
+      - name: Commit re-pinned base digests and tether
         if: env.FRESH == 'true' && env.PUBLISH == 'true'
         run: |
-          git diff --quiet -- Containerfile && { echo "bases unchanged"; exit 0; }
+          git diff --quiet -- Containerfile && { echo "pins unchanged"; exit 0; }
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "build: re-pin base images to current digests" -- Containerfile
+          git commit -m "build: re-pin base images and tether to current versions" -- Containerfile
           git push
