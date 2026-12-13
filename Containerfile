@@ -33,8 +33,8 @@ RUN dnf install -y binutils tar xz && dnf clean all \
 # Pinned upstream release RPM, hash-checked; installed (with its deps) by build/12-tether.sh.
 # Bumped weekly by CI (tools/bump-tether.sh, `make bump-tether`): latest release + its x86_64 RPM digest.
 FROM registry.fedoraproject.org/fedora:44@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7 AS tether-fetch
-ARG TETHER_VERSION=0.2.37
-ARG TETHER_SHA256=a798e9aac96922a7230105ff62308ff6e0c4a607aec2711226701956df6d0e06
+ARG TETHER_VERSION=0.3.2
+ARG TETHER_SHA256=9d76da5f00449e4ccd6092fd63ce87404b1ab1a0e86a0ebc8b7d68663cfd19d9
 RUN curl -fsSLo /tmp/tether.rpm "https://github.com/zackb/tether/releases/download/v${TETHER_VERSION}/tether-${TETHER_VERSION}-1.x86_64.rpm" \
     && echo "${TETHER_SHA256}  /tmp/tether.rpm" | sha256sum -c - \
     && install -Dm644 /tmp/tether.rpm /out/tether.rpm
