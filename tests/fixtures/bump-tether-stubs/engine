@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Stub container engine for tests/bump_tether_test.sh: `run --rm IMAGE bash -c SCRIPT _ ARGS…`
+# runs SCRIPT on the host, where the stub curl/dnf next to this file are first on PATH.
+[[ $1 == run && $2 == --rm ]] || { echo "engine stub: unexpected args: $*" >&2; exit 99; }
+shift 3
+exec "$@"
