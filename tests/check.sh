@@ -21,7 +21,13 @@ check test -x /usr/libexec/hyprpolkitagent
 check bash -c 't=$(mktemp); strace -f -qq -e trace=file,network,process -e signal=none -o "$t" -- bash -c "cat /etc/os-release >/dev/null" && grep -q "openat(" "$t"'
 # 0.57+ (Lua-only config) from lionheartp/Hyprland, with the libs every hypr* package links from the same COPR
 check bash -c 'v=$(rpm -q --qf "%{VERSION}" hyprland) && [ "$(printf "0.57\n%s\n" "$v" | sort -V | head -1)" = 0.57 ]'
-check bash -c '! rpm -q --qf "%{NAME} %{VENDOR}\n" hyprland hyprlock hypridle hyprutils hyprlang aquamarine hyprgraphics | grep -v "lionheartp"'
+# every installed hypr-stack package (hyprland-preview-share-picker is whelanh's, on purpose)...
+check bash -c 'l=$(rpm -qa --qf "%{NAME}\t%{VENDOR}\n" "hypr*" aquamarine uwsm "xdg-desktop-portal-hyprland*" | grep -v "^hyprland-preview-share-picker	") &&
+  [ "$(wc -l <<<"$l")" -ge 17 ] && ! grep -v "lionheartp\$" <<<"$l"'
+# ...and every hypr lib the compositor, lock and idle daemon really load, so a lib that slipped past
+# includepkgs and resolved from another repo fails here rather than at runtime
+check bash -c 'libs=$(ldd /usr/bin/Hyprland /usr/bin/hyprlock /usr/bin/hypridle | grep -oE "/[^ ]*lib(hypr|aquamarine)[^ ]*" | sort -u) &&
+  [ -n "$libs" ] && ! rpm -qf --qf "%{VENDOR}\n" $libs | grep -v lionheartp'
 check rpm -q fprintd
 check command -v chromium-browser
 check command -v swayosd-server

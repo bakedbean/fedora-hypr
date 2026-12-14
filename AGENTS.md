@@ -422,9 +422,13 @@ Sources, all pinned in `build/repos/*.repo` with `includepkgs`:
   aquamarine, hyprcursor, hyprwire, hyprtoolkit) (F44 + F45 chroots). The whole stack comes from one COPR:
   hyprland/hyprlock/hypridle must agree on the lib versions, so never mix in another Hyprland COPR. Its `includepkgs`
   matters: the COPR also ships kitty, gpu-screen-recorder, wayland-protocols, qt6ct, quickshell… that would shadow
-  Fedora's or agaspar's. A new Hyprland release that needs another lib from it fails the build with a
-  dependency error — add that lib to `includepkgs`. `tests/check.sh` asserts the version (≥ 0.57) and that the
-  stack's vendor is lionheartp. Until 2026-12 the source was `dtutila/hyprland`, which stopped at 0.56.2.
+  Fedora's or agaspar's. A new Hyprland release that needs another lib from it either fails the build with a
+  dependency error or, if Fedora or another repo happens to provide that lib, silently takes it from there —
+  `tests/check.sh` catches the second case: it asserts the version (≥ 0.57), that every installed hypr-stack
+  package's vendor is lionheartp, and the same for each `libhypr*`/`libaquamarine*` that `ldd` shows Hyprland,
+  hyprlock and hypridle loading. Either way, add the lib to `includepkgs`. The version is unpinned on purpose:
+  the weekly fresh build takes whatever lionheartp has built, so a 0.58 with config/API changes arrives that way
+  and has to get past `make check` (every theme/toggle verified, the menu fixture) before it is published. Until 2026-12 the source was `dtutila/hyprland`, which stopped at 0.56.2.
 - `washkinazy/wayland-wm-extras` — walker, elephant, swayosd, nerd-fonts-{jetbrainsmono,firacode}
 - `mineiro/utility-belt` — impala, bluetui
 - `agaspar/omedora-4` — satty, starship, lazygit, lazydocker, mise, gpu-screen-recorder
@@ -610,7 +614,9 @@ A failed CI build is safe: the machine keeps its last good image.
   `fh-menu-keybindings` recovers what each does by running hyprland.lua under the standalone `lua`
   interpreter against a recording stub (the `lua` package ships for this); `tests/check.sh` drives it
   against a captured 0.57.2 `hyprctl binds` (`tests/fixtures/menu-keybindings-stubs`). When Hyprland
-  changes that output again, re-capture it from a nested session (`hyprctl -i 0 binds`).
+  changes that output again, re-capture it from a nested session (`hyprctl -i 0 binds`). Binds whose action is
+  a Lua function (universal copy/paste/cut, zoom) are listed but cannot be run from the menu: the recorder
+  can't serialise a closure, so their record has no dispatcher (selecting one does nothing). True on 0.56 too.
 - **0.57 segfaults on `Hyprland --verify-config` as root** (with `--i-am-really-stupid`): the instance path
   is empty when verifying, so root manages to bind the event socket at `/.socket2.sock` and then registers
   it with an event loop verify mode never created. An ordinary user cannot bind under `/` and is fine.
