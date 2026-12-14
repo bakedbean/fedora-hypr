@@ -9,12 +9,14 @@
 //!
 //! See docs/overview-capture-prototype.md for the findings.
 
+mod egl;
 mod gbm;
 mod procstat;
 
+use std::collections::VecDeque;
 use std::fs::File;
 use std::io::Write;
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
@@ -122,6 +124,12 @@ struct Opts {
     no_capture: bool,
     modifier: Option<u64>,
     fps: Option<f64>,
+    /// draw captures client-side with EGL instead of attaching them to subsurfaces
+    egl: bool,
+    /// EGL mode: shared capture buffers (0 = one per window)
+    pool: usize,
+    /// EGL mode: box-filter downscale (false = single bilinear tap)
+    box_filter: bool,
 }
 
 fn usage() -> ! {
@@ -139,6 +147,12 @@ fn usage() -> ! {
          --mod HEX        dmabuf modifier to allocate with for hyprland_toplevel_export\n\
          \x20                (it does not advertise any; default = gbm's implicit choice)\n\
          --idle           no overlay, no capture: just measure the compositor for --timeout secs\n\
+         --render subsurface  attach each capture buffer to a viewported subsurface (default)\n\
+         --render egl     import captures as EGL images and draw them downscaled into one\n\
+         \x20                surface, one commit per frame (needs --proto ext --buf dmabuf)\n\
+         --pool N         EGL mode: N shared full-size capture buffers (default 4; 0 = one per window)\n\
+         --filter box|linear  EGL mode: downscale filter (default box)\n\
+         \x20                (--mod also applies to --proto ext: allocate only with that modifier)\n\
          Esc or the timeout (default 30 s) exits."
     );
     std::process::exit(2)
@@ -160,6 +174,9 @@ fn parse_opts() -> Opts {
         no_capture: false,
         modifier: None,
         fps: None,
+        egl: false,
+        pool: 4,
+        box_filter: true,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -211,6 +228,26 @@ fn parse_opts() -> Opts {
                     .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
                     .or_else(|| usage())
             }
+            "--render" => {
+                o.egl = match it.next().as_deref() {
+                    Some("egl") => true,
+                    Some("subsurface") => false,
+                    _ => usage(),
+                }
+            }
+            "--pool" => {
+                o.pool = it
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| usage())
+            }
+            "--filter" => {
+                o.box_filter = match it.next().as_deref() {
+                    Some("box") => true,
+                    Some("linear") => false,
+                    _ => usage(),
+                }
+            }
             "-v" => o.verbose = true,
             "-h" | "--help" => usage(),
             s if s.starts_with("0x") => o.addrs.push(s.to_string()),
@@ -219,6 +256,13 @@ fn parse_opts() -> Opts {
     }
     // never leave an unkillable overlay behind
     o.timeout = o.timeout.clamp(1.0, 120.0);
+    if o.egl && (o.proto != Proto::Ext || o.kind != Kind::Dmabuf || o.no_display || o.pace_callback)
+    {
+        eprintln!(
+            "--render egl needs --proto ext --buf dmabuf (and no --no-display / --pace callback)"
+        );
+        std::process::exit(2)
+    }
     o
 }
 
@@ -301,8 +345,75 @@ struct Buf {
     /// ext: source damage since this buffer was last filled; None = all of it
     damage: Option<Vec<(i32, i32, i32, i32)>>,
     kind: Kind,
+    /// dmabuf size in bytes (0 for shm)
+    bytes: u64,
     _fd: Option<OwnedFd>,
     _bo: Option<gbm::Bo>,
+}
+
+/// Subsurface mode: the preview's own surface, its subsurface role and viewport.
+struct SubSurf {
+    surface: WlSurface,
+    sub: WlSubsurface,
+    vp: WpViewport,
+}
+
+/// EGL mode: a capture buffer shared by windows (or owned by one, --pool 0).
+/// One gbm buffer object; a wl_buffer + EGLImage "view" of it per capture size,
+/// all on the same memory (same stride and planes, smaller width/height).
+struct Slot {
+    bo: gbm::Bo,
+    w: u32,
+    h: u32,
+    fourcc: u32,
+    owner: Option<usize>,
+    views: Vec<View>,
+    state: SlotState,
+    t_ready: Instant,
+}
+
+struct View {
+    w: u32,
+    h: u32,
+    wl: WlBuffer,
+    img: egl::Ptr,
+    tex: u32,
+}
+
+enum SlotState {
+    Free,
+    /// the compositor is filling view .1 for target .0
+    Capture(usize, usize),
+    /// our GPU is still reading it: free once this sync_file signals
+    Reading(OwnedFd),
+}
+
+#[derive(Default)]
+struct GlStats {
+    readies: u64,
+    /// `ready` arrived while the dmabuf still had an unsignalled write fence
+    write_pending: u64,
+    /// ready -> our downscale finished on the GPU (buffer reusable)
+    hold_ms: Vec<f64>,
+    /// CPU time spent importing + issuing the downscale per capture
+    draw_us: Vec<f64>,
+    imports: u64,
+    import_fails: u64,
+    /// a capture had to wait for a free slot
+    waits: u64,
+    commits: u64,
+    peak_bytes: u64,
+}
+
+struct Gl {
+    egl: egl::Egl,
+    scale: f64,
+    pool: Vec<Slot>,
+    waiters: VecDeque<usize>,
+    dirty: bool,
+    cb_pending: bool,
+    taps_logged: bool,
+    st: GlStats,
 }
 
 #[derive(Default)]
@@ -318,10 +429,16 @@ struct Stats {
 
 struct Target {
     c: Client,
-    surface: WlSurface,
-    _sub: WlSubsurface,
-    vp: WpViewport,
+    /// subsurface mode only
+    sub: Option<SubSurf>,
+    /// preview size and top-left in the overlay, logical px
     dest: (i32, i32),
+    pos: (i32, i32),
+    /// EGL mode: tile texture, its framebuffer, size in physical px
+    tile: Option<(u32, u32, i32, i32)>,
+    /// EGL mode: the pool slot being captured into, and whether we queue for one
+    slot: Option<usize>,
+    waiting: bool,
     bufs: Vec<Buf>,
     attached: Option<usize>,
     // hyprland_toplevel_export frame in flight
@@ -379,6 +496,12 @@ struct App {
     configured: bool,
     targets: Vec<Target>,
     exit: Option<&'static str>,
+    /// libwayland's wl_display, for EGL
+    wl_display: egl::Ptr,
+    gl: Option<Gl>,
+    /// subsurface mode: dmabuf bytes allocated now / at most
+    dma_bytes: u64,
+    dma_peak: u64,
 }
 
 fn mono_now() -> (u64, u32) {
@@ -412,8 +535,14 @@ impl App {
                 ((t.c.size.1 as f64) * s) as i32,
             );
             t.dest = (dw.max(1), dh.max(1));
-            t._sub.set_position(cx + (aw - dw) / 2, cy + (ah - dh) / 2);
-            t.vp.set_destination(t.dest.0, t.dest.1);
+            t.pos = (cx + (aw - dw) / 2, cy + (ah - dh) / 2);
+            if let Some(ss) = &t.sub {
+                ss.sub.set_position(t.pos.0, t.pos.1);
+                ss.vp.set_destination(t.dest.0, t.dest.1);
+            }
+        }
+        if let Some(g) = self.gl.as_mut() {
+            g.dirty = true;
         }
     }
 
@@ -462,13 +591,16 @@ impl App {
         // drop free buffers that no longer fit (resize, new ext constraints); never the
         // attached one or one in flight. Callbacks find buffers by id, so removal is safe.
         let mut i = 0;
+        let mut freed = 0;
         while i < t.bufs.len() {
             if !t.bufs[i].busy
                 && Some(i) != t.attached
                 && t.copy_idx != Some(i)
                 && !fits(&t.bufs[i])
             {
-                t.bufs.remove(i).wl.destroy();
+                let b = t.bufs.remove(i);
+                b.wl.destroy();
+                freed += b.bytes;
                 if let Some(a) = t.attached.as_mut() {
                     if *a > i {
                         *a -= 1
@@ -483,6 +615,8 @@ impl App {
                 i += 1
             }
         }
+        self.dma_bytes -= freed;
+        let t = &mut self.targets[ti];
         if let Some(i) = (0..t.bufs.len())
             .find(|&i| !t.bufs[i].busy && Some(i) != t.attached && fits(&t.bufs[i]))
         {
@@ -514,6 +648,7 @@ impl App {
                     gen,
                     damage: None,
                     kind,
+                    bytes: 0,
                     _fd: Some(fd),
                     _bo: None,
                 }
@@ -566,11 +701,14 @@ impl App {
                     gen,
                     damage: None,
                     kind,
+                    bytes: bo.bytes(),
                     _fd: None,
                     _bo: Some(bo),
                 }
             }
         };
+        self.dma_bytes += buf.bytes;
+        self.dma_peak = self.dma_peak.max(self.dma_bytes);
         self.targets[ti].bufs.push(buf);
         Some(bi)
     }
@@ -703,6 +841,10 @@ impl App {
     }
 
     fn ext_request(&mut self, ti: usize, qh: &QueueHandle<App>) {
+        if self.o.egl {
+            self.egl_ext_request(ti, qh);
+            return;
+        }
         let t = &self.targets[ti];
         if t.ef.is_some() || !t.ext_ready || t.session.is_none() {
             return;
@@ -746,6 +888,8 @@ impl App {
         // implicit modifier (INVALID) means "let gbm choose"
         let mods: Vec<u64> = if self.o.linear {
             vec![0]
+        } else if let Some(m) = self.o.modifier {
+            vec![m]
         } else {
             mods.into_iter()
                 .filter(|m| *m != gbm::MOD_INVALID)
@@ -794,11 +938,17 @@ impl App {
             t.bufs[i].damage = None; // contents undefined after a failed copy
         }
         t.retry_at = Some(Instant::now() + Duration::from_millis(250));
+        if let Some(si) = t.slot.take() {
+            if let Some(g) = self.gl.as_mut() {
+                g.pool[si].state = SlotState::Free;
+            }
+        }
     }
 
     fn ready(&mut self, ti: usize, qh: &QueueHandle<App>) {
         let no_display = self.o.no_display;
         let pace_cb = self.o.pace_callback;
+        let egl = self.o.egl;
         let t = &mut self.targets[ti];
         let lat = t.t_req.elapsed().as_secs_f64() * 1e3;
         if let Some((s, ns)) = t.pts {
@@ -819,6 +969,14 @@ impl App {
         if let Some(f) = t.ef.take() {
             f.destroy()
         }
+        if egl {
+            let area = (t.ext_size.0 as u64 * t.ext_size.1 as u64).max(1);
+            if t.st.frames > 1 {
+                t.st.damage_frac_sum += (t.st.damage_px as f64 / area as f64).min(1.0);
+            }
+            self.egl_ready(ti, qh);
+            return;
+        }
         let Some(bi) = t.copy_idx.take() else { return };
         let area = (t.bufs[bi].w as u64 * t.bufs[bi].h as u64).max(1);
         if t.st.frames > 1 {
@@ -829,24 +987,439 @@ impl App {
             self.request(ti, qh);
             return;
         }
-        t.surface.attach(Some(&t.bufs[bi].wl), 0, 0);
-        t.surface.set_buffer_transform(if t.y_invert {
+        let surface = &t.sub.as_ref().expect("subsurface mode").surface;
+        surface.attach(Some(&t.bufs[bi].wl), 0, 0);
+        surface.set_buffer_transform(if t.y_invert {
             wl_output::Transform::Flipped180
         } else {
             wl_output::Transform::Normal
         });
-        t.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
+        surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         if pace_cb {
-            t.surface.frame(qh, ti);
+            surface.frame(qh, ti);
             t.cb_pending = true;
         }
-        t.surface.commit();
+        surface.commit();
         // the buffer stays busy until the compositor releases it
         t.attached = Some(bi);
         if !pace_cb {
             self.request(ti, qh);
         }
     }
+}
+
+// ---------------------------------------------------------------- EGL render mode
+
+fn poll_ready(fd: &OwnedFd, flags: rustix::event::PollFlags) -> bool {
+    let mut p = [rustix::event::PollFd::new(fd, flags)];
+    let zero = rustix::event::Timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    rustix::event::poll(&mut p, Some(&zero)).unwrap_or(0) > 0
+}
+
+impl App {
+    /// Physical pixel coordinate of a logical one on the overlay.
+    fn phys(&self, v: i32) -> i32 {
+        let s = self.gl.as_ref().map(|g| g.scale).unwrap_or(1.0);
+        (v as f64 * s).round() as i32
+    }
+
+    /// Set up EGL on the overlay surface (first configure) or resize it.
+    fn egl_configure(&mut self, qh: &QueueHandle<App>) {
+        let scale = self
+            .gl
+            .as_ref()
+            .map(|g| g.scale)
+            .unwrap_or_else(monitor_scale);
+        let phys = (
+            (self.size.0 as f64 * scale).round() as i32,
+            (self.size.1 as f64 * scale).round() as i32,
+        );
+        // the EGL buffer is physical size; the viewport maps it onto the logical surface
+        self.bg_vp.set_destination(self.size.0, self.size.1);
+        match self.gl.as_mut() {
+            Some(g) => g.egl.resize(phys),
+            None => {
+                let e = unsafe {
+                    egl::Egl::new(
+                        self.wl_display,
+                        self.surface.id().as_ptr() as egl::Ptr,
+                        phys,
+                    )
+                };
+                let e = match e {
+                    Ok(e) => e,
+                    Err(e) => {
+                        eprintln!("egl: {e}");
+                        self.exit = Some("EGL setup failed");
+                        return;
+                    }
+                };
+                eprintln!(
+                    "egl: {} window surface {}x{} (scale {scale})",
+                    e.vendor, phys.0, phys.1
+                );
+                self.gl = Some(Gl {
+                    egl: e,
+                    scale,
+                    pool: vec![],
+                    waiters: VecDeque::new(),
+                    dirty: true,
+                    cb_pending: false,
+                    taps_logged: false,
+                    st: GlStats::default(),
+                });
+            }
+        }
+        self.gl.as_mut().unwrap().dirty = true;
+        self.egl_render(qh);
+    }
+
+    /// Draw every tile into the overlay and commit once, paced by wl_surface.frame.
+    fn egl_render(&mut self, qh: &QueueHandle<App>) {
+        let phys_pos: Vec<_> = self
+            .targets
+            .iter()
+            .map(|t| (self.phys(t.pos.0), self.phys(t.pos.1)))
+            .collect();
+        let Some(g) = self.gl.as_mut() else { return };
+        if g.cb_pending || !g.dirty {
+            return;
+        }
+        g.dirty = false;
+        g.egl.begin();
+        for (i, t) in self.targets.iter().enumerate() {
+            if let Some((tex, _, w, h)) = t.tile {
+                // a tile from before a relayout is drawn at its old size until replaced
+                let (x, y) = phys_pos[i];
+                g.egl.draw_tile(tex, x, y, w, h);
+            }
+        }
+        self.surface.frame(qh, usize::MAX);
+        g.cb_pending = true;
+        if !g.egl.swap() {
+            self.exit = Some("eglSwapBuffers failed");
+        }
+        g.st.commits += 1;
+    }
+
+    /// Modifiers to allocate a shared buffer with for `fourcc`: the compositor's
+    /// offer, restricted to what EGL can import for sampling.
+    fn egl_mods(&self, fourcc: u32, offered: &[u64]) -> Vec<u64> {
+        if self.o.linear {
+            return vec![0];
+        }
+        if let Some(m) = self.o.modifier {
+            return vec![m];
+        }
+        let ours = self.gl.as_ref().unwrap().egl.modifiers(fourcc);
+        offered
+            .iter()
+            .copied()
+            .filter(|m| *m != gbm::MOD_INVALID && ours.iter().any(|(o, _)| o == m))
+            .collect()
+    }
+
+    fn egl_ext_request(&mut self, ti: usize, qh: &QueueHandle<App>) {
+        let t = &self.targets[ti];
+        if t.ef.is_some() || !t.ext_ready || t.session.is_none() || t.slot.is_some() {
+            return;
+        }
+        let (w, h) = t.ext_size;
+        let Some((fourcc, offered)) = t
+            .ext_dma
+            .iter()
+            .find(|(f, _)| *f == XRGB8888)
+            .or_else(|| t.ext_dma.iter().find(|(f, _)| *f == ARGB8888))
+            .cloned()
+        else {
+            self.fail(ti, "no usable ext dmabuf format");
+            return;
+        };
+        if !t.logged_fmt {
+            let ours = self.gl.as_ref().unwrap().egl.modifiers(fourcc);
+            eprintln!(
+                "[{ti}] session {w}x{h}, compositor offers {} modifiers {:x?}",
+                gbm::fourcc_str(fourcc),
+                offered
+            );
+            if ti == 0 || self.o.verbose {
+                eprintln!(
+                    "[{ti}] EGL imports {} with (modifier, external_only) {:x?}",
+                    gbm::fourcc_str(fourcc),
+                    ours
+                );
+            }
+            self.targets[ti].logged_fmt = true;
+        }
+        let per_window = self.o.pool == 0;
+        // largest capture size known so far: shared buffers are allocated to fit all
+        let (mw, mh) = if per_window {
+            (w, h)
+        } else {
+            self.targets
+                .iter()
+                .filter(|t| t.ext_ready)
+                .fold((w, h), |(a, b), t| {
+                    (a.max(t.ext_size.0), b.max(t.ext_size.1))
+                })
+        };
+        let mods = self.egl_mods(fourcc, &offered);
+        let g = self.gl.as_mut().unwrap();
+        let free =
+            |s: &Slot| matches!(s.state, SlotState::Free) && (!per_window || s.owner == Some(ti));
+        let fits = |s: &Slot| s.fourcc == fourcc && s.w >= w && s.h >= h;
+        let si = (0..g.pool.len())
+            .find(|&i| free(&g.pool[i]) && g.pool[i].views.iter().any(|v| (v.w, v.h) == (w, h)))
+            .or_else(|| (0..g.pool.len()).find(|&i| free(&g.pool[i]) && fits(&g.pool[i])))
+            .or_else(|| (0..g.pool.len()).find(|&i| free(&g.pool[i])));
+        let room = if per_window {
+            !g.pool.iter().any(|s| s.owner == Some(ti))
+        } else {
+            g.pool.len() < self.o.pool
+        };
+        let si = match si {
+            Some(i) => Some(i),
+            None if room => None,
+            None => {
+                if !self.targets[ti].waiting {
+                    self.targets[ti].waiting = true;
+                    g.waiters.push_back(ti);
+                    g.st.waits += 1;
+                }
+                return;
+            }
+        };
+        // (re)allocate when there is no slot yet or the free one is too small
+        if si.is_none_or(|i| !fits(&g.pool[i])) {
+            if mods.is_empty() {
+                self.fail(ti, "no modifier both the compositor and EGL support");
+                return;
+            }
+            let bo = match self
+                .gbm
+                .as_ref()
+                .unwrap()
+                .alloc(mw, mh, fourcc, &mods, false)
+            {
+                Ok(b) => b,
+                Err(e) => {
+                    self.fail(ti, &e);
+                    return;
+                }
+            };
+            eprintln!(
+                "pool: slot {} {mw}x{mh} {} modifier {:#018x} planes {} = {:.1} MB",
+                si.unwrap_or(g.pool.len()),
+                gbm::fourcc_str(fourcc),
+                bo.modifier,
+                bo.planes.len(),
+                bo.bytes() as f64 / 1e6
+            );
+            let slot = Slot {
+                bo,
+                w: mw,
+                h: mh,
+                fourcc,
+                owner: per_window.then_some(ti),
+                views: vec![],
+                state: SlotState::Free,
+                t_ready: Instant::now(),
+            };
+            match si {
+                Some(i) => {
+                    let old = std::mem::replace(&mut g.pool[i], slot);
+                    for v in old.views {
+                        v.wl.destroy();
+                        g.egl.release(v.img, v.tex);
+                    }
+                }
+                None => g.pool.push(slot),
+            }
+            let total: u64 = g.pool.iter().map(|s| s.bo.bytes()).sum();
+            g.st.peak_bytes = g.st.peak_bytes.max(total);
+        }
+        let si = si.unwrap_or(g.pool.len() - 1);
+        // a view of the slot's memory at exactly the capture size
+        let vi = match g.pool[si].views.iter().position(|v| (v.w, v.h) == (w, h)) {
+            Some(vi) => vi,
+            None => {
+                let slot = &g.pool[si];
+                let planes: Vec<egl::PlaneDesc> = slot
+                    .bo
+                    .planes
+                    .iter()
+                    .map(|p| egl::PlaneDesc {
+                        fd: p.fd.as_raw_fd(),
+                        offset: p.offset,
+                        stride: p.stride,
+                    })
+                    .collect();
+                g.st.imports += 1;
+                let (img, tex) = match g.egl.import(w, h, slot.fourcc, slot.bo.modifier, &planes) {
+                    Ok(x) => x,
+                    Err(e) => {
+                        g.st.import_fails += 1;
+                        self.fail(ti, &format!("EGL import: {e}"));
+                        return;
+                    }
+                };
+                let params = self.dmabuf.as_ref().unwrap().create_params(qh, ());
+                for (pi, p) in slot.bo.planes.iter().enumerate() {
+                    params.add(
+                        p.fd.as_fd(),
+                        pi as u32,
+                        p.offset,
+                        p.stride,
+                        (slot.bo.modifier >> 32) as u32,
+                        slot.bo.modifier as u32,
+                    );
+                }
+                // ext ignores wl_buffer.release; no target owns this buffer
+                let wl = params.create_immed(
+                    w as i32,
+                    h as i32,
+                    slot.fourcc,
+                    zwp_linux_buffer_params_v1::Flags::empty(),
+                    qh,
+                    (usize::MAX, 0u64),
+                );
+                params.destroy();
+                g.pool[si].views.push(View { w, h, wl, img, tex });
+                g.pool[si].views.len() - 1
+            }
+        };
+        g.pool[si].state = SlotState::Capture(ti, vi);
+        let t = &mut self.targets[ti];
+        t.slot = Some(si);
+        t.t_req = Instant::now();
+        t.pts = None;
+        t.st.damage_px = 0;
+        let fr = t.session.as_ref().unwrap().create_frame(qh, ti);
+        fr.attach_buffer(&g.pool[si].views[vi].wl);
+        // the buffer last held another window (or nothing): all of it is stale
+        fr.damage_buffer(0, 0, w as i32, h as i32);
+        fr.capture();
+        t.ef = Some(fr);
+    }
+
+    fn egl_ready(&mut self, ti: usize, qh: &QueueHandle<App>) {
+        let Some(si) = self.targets[ti].slot.take() else {
+            return;
+        };
+        let (x0, y0) = (
+            self.phys(self.targets[ti].pos.0),
+            self.phys(self.targets[ti].pos.1),
+        );
+        let (x1, y1) = (
+            self.phys(self.targets[ti].pos.0 + self.targets[ti].dest.0),
+            self.phys(self.targets[ti].pos.1 + self.targets[ti].dest.1),
+        );
+        let (tw, th) = ((x1 - x0).max(1), (y1 - y0).max(1));
+        let box_filter = self.o.box_filter;
+        let verbose = self.o.verbose;
+        let g = self.gl.as_mut().unwrap();
+        let t = &mut self.targets[ti];
+        let SlotState::Capture(owner, vi) = g.pool[si].state else {
+            return;
+        };
+        debug_assert_eq!(owner, ti);
+        let t0 = Instant::now();
+        g.st.readies += 1;
+        // has the compositor's write to the dmabuf finished? (POLLIN = no pending
+        // write fence in its reservation object). Implicit sync covers it if not.
+        if !poll_ready(&g.pool[si].bo.planes[0].fd, rustix::event::PollFlags::IN) {
+            g.st.write_pending += 1;
+        }
+        if t.tile.is_some_and(|(_, _, w, h)| (w, h) != (tw, th)) {
+            let (tex, fbo, _, _) = t.tile.take().unwrap();
+            g.egl.delete_tile(tex, fbo);
+        }
+        if t.tile.is_none() {
+            match g.egl.tile(tw, th) {
+                Ok((tex, fbo)) => t.tile = Some((tex, fbo, tw, th)),
+                Err(e) => {
+                    eprintln!("[{ti}] {e}");
+                    self.exit = Some("tile setup failed");
+                    return;
+                }
+            }
+        }
+        let v = &g.pool[si].views[vi];
+        let foot = (v.w as f64 / tw as f64).max(v.h as f64 / th as f64);
+        let taps = if box_filter {
+            (foot / 2.0).ceil().clamp(1.0, 8.0) as i32
+        } else {
+            1
+        };
+        if !g.taps_logged || (verbose && g.st.readies <= 1) {
+            g.taps_logged = true;
+            eprintln!(
+                "[{ti}] downscale {}x{} -> {tw}x{th} ({foot:.1}x), {taps}x{taps} taps",
+                v.w, v.h
+            );
+        }
+        let (_, fbo, _, _) = t.tile.unwrap();
+        g.egl
+            .downscale(v.tex, v.w, v.h, fbo, tw, th, taps, t.y_invert);
+        match g.egl.fence() {
+            Ok(fd) => g.pool[si].state = SlotState::Reading(fd),
+            Err(e) => {
+                eprintln!("{e}");
+                self.exit = Some("fence failed");
+                return;
+            }
+        }
+        g.pool[si].t_ready = t0;
+        g.st.draw_us.push(t0.elapsed().as_secs_f64() * 1e6);
+        g.dirty = true;
+        self.egl_render(qh);
+        self.request(ti, qh);
+    }
+
+    /// Free slots whose GPU read finished, and hand them to queued windows.
+    fn egl_poll(&mut self, qh: &QueueHandle<App>) {
+        let Some(g) = self.gl.as_mut() else { return };
+        for s in g.pool.iter_mut() {
+            if let SlotState::Reading(fd) = &s.state {
+                if poll_ready(fd, rustix::event::PollFlags::IN) {
+                    g.st.hold_ms.push(s.t_ready.elapsed().as_secs_f64() * 1e3);
+                    s.state = SlotState::Free;
+                }
+            }
+        }
+        if !g.pool.iter().any(|s| matches!(s.state, SlotState::Free))
+            && (self.o.pool == 0 || g.pool.len() >= self.o.pool)
+        {
+            return;
+        }
+        // each waiter once, in order; one that still finds nothing queues again
+        for _ in 0..g.waiters.len() {
+            let Some(ti) = self.gl.as_mut().unwrap().waiters.pop_front() else {
+                break;
+            };
+            self.targets[ti].waiting = false;
+            self.egl_ext_request(ti, qh);
+            if self.targets[ti].waiting {
+                self.gl.as_mut().unwrap().st.waits -= 1; // not a new wait
+            }
+        }
+    }
+}
+
+/// Scale of the focused monitor (the overlay opens there).
+fn monitor_scale() -> f64 {
+    hyprctl_json(&["monitors", "-j"])
+        .as_array()
+        .and_then(|a| {
+            a.iter()
+                .find(|m| m["focused"].as_bool() == Some(true))
+                .or(a.first())
+        })
+        .and_then(|m| m["scale"].as_f64())
+        .unwrap_or(1.0)
 }
 
 // ---------------------------------------------------------------- dispatch
@@ -923,6 +1496,14 @@ impl Dispatch<WlCallback, usize> for App {
         _: &Connection,
         qh: &QueueHandle<Self>,
     ) {
+        if *ti == usize::MAX {
+            // EGL mode, the overlay's own frame: draw again if a tile changed meanwhile
+            if let Some(g) = s.gl.as_mut() {
+                g.cb_pending = false;
+            }
+            s.egl_render(qh);
+            return;
+        }
         // the previous frame was presented: pace the next capture to the display
         s.targets[*ti].cb_pending = false;
         s.request(*ti, qh);
@@ -987,7 +1568,11 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
                 ls.ack_configure(serial);
                 s.size = (width as i32, height as i32);
                 s.layout();
-                s.draw_bg(qh);
+                if s.o.egl {
+                    s.egl_configure(qh);
+                } else {
+                    s.draw_bg(qh);
+                }
                 if !s.configured {
                     s.configured = true;
                     if s.o.no_capture {
@@ -1307,19 +1892,30 @@ fn main() {
     layer.set_exclusive_zone(-1);
     layer.set_keyboard_interactivity(zwlr_layer_surface_v1::KeyboardInteractivity::Exclusive);
 
+    let o_egl = o.egl;
     let targets = clients
         .into_iter()
         .map(|c| {
-            let s = compositor.create_surface(&qh, ());
-            let sub = subcomp.get_subsurface(&s, &surface, &qh, ());
-            sub.set_desync();
-            let vp = viewporter.get_viewport(&s, &qh, ());
+            // EGL mode draws everything into the overlay surface itself
+            let sub = (!o_egl).then(|| {
+                let s = compositor.create_surface(&qh, ());
+                let sub = subcomp.get_subsurface(&s, &surface, &qh, ());
+                sub.set_desync();
+                let vp = viewporter.get_viewport(&s, &qh, ());
+                SubSurf {
+                    surface: s,
+                    sub,
+                    vp,
+                }
+            });
             Target {
                 c,
-                surface: s,
-                _sub: sub,
-                vp,
+                sub,
                 dest: (1, 1),
+                pos: (0, 0),
+                tile: None,
+                slot: None,
+                waiting: false,
                 bufs: vec![],
                 attached: None,
                 hf: None,
@@ -1369,6 +1965,10 @@ fn main() {
         configured: false,
         targets,
         exit: None,
+        wl_display: conn.backend().display_ptr() as egl::Ptr,
+        gl: None,
+        dma_bytes: 0,
+        dma_peak: 0,
     };
     let _ = (
         &app.compositor,
@@ -1406,10 +2006,18 @@ fn main() {
         queue.flush().ok();
         if let Some(guard) = queue.prepare_read() {
             let fd = guard.connection_fd();
-            let mut fds = [rustix::event::PollFd::new(
+            let mut fds = vec![rustix::event::PollFd::new(
                 &fd,
                 rustix::event::PollFlags::IN,
             )];
+            // EGL mode: also wake when a pool buffer's GPU read finishes
+            if let Some(g) = app.gl.as_ref() {
+                for s in &g.pool {
+                    if let SlotState::Reading(f) = &s.state {
+                        fds.push(rustix::event::PollFd::new(f, rustix::event::PollFlags::IN));
+                    }
+                }
+            }
             // wake for the earliest throttled/retried capture, at most 50 ms later
             let wait = app
                 .targets
@@ -1431,6 +2039,7 @@ fn main() {
                 }
             }
         }
+        app.egl_poll(&qh);
         let now = Instant::now();
         for i in 0..app.targets.len() {
             if app.targets[i].retry_at.is_some_and(|r| now >= r) {
@@ -1515,6 +2124,41 @@ fn main() {
             tot_frames as f64 / measured,
             procstat::fmt_gpu(sg),
             procstat::fmt_gpu(cg)
+        );
+    }
+    if app.o.kind == Kind::Dmabuf && !app.o.egl {
+        println!(
+            "dmabuf memory: {:.1} MB now, {:.1} MB peak ({} buffers)",
+            app.dma_bytes as f64 / 1e6,
+            app.dma_peak as f64 / 1e6,
+            app.targets.iter().map(|t| t.bufs.len()).sum::<usize>()
+        );
+    }
+    if let Some(g) = app.gl.as_mut() {
+        let st = &mut g.st;
+        let now: u64 = g.pool.iter().map(|s| s.bo.bytes()).sum();
+        println!(
+            "egl: pool {} slot(s), {:.1} MB now, {:.1} MB peak; views {} imports {} fails {}; \
+             commits {} ({:.1}/s); waits for a slot {}",
+            g.pool.len(),
+            now as f64 / 1e6,
+            st.peak_bytes as f64 / 1e6,
+            g.pool.iter().map(|s| s.views.len()).sum::<usize>(),
+            st.imports,
+            st.import_fails,
+            st.commits,
+            st.commits as f64 / start.elapsed().as_secs_f64(),
+            st.waits
+        );
+        println!(
+            "egl: write fence still pending at ready {}/{}; ready->buffer reusable p50 {:.2} ms p95 {:.2} ms; \
+             import+draw CPU p50 {:.0} us p95 {:.0} us",
+            st.write_pending,
+            st.readies,
+            pct(&mut st.hold_ms, 0.5),
+            pct(&mut st.hold_ms, 0.95),
+            pct(&mut st.draw_us, 0.5),
+            pct(&mut st.draw_us, 0.95)
         );
     }
     println!("RSS {} KiB (peak {} KiB)", rss, hwm);
