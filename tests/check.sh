@@ -192,6 +192,9 @@ check bash -c 'sed "s|//.*||" /usr/share/fedora-hypr/default/waybar/config.jsonc
 check bash -c 'sed "s|//.*||" /etc/skel/.config/waybar/config.jsonc | jq .'
 check bash -c '! grep -rn "@import \"~" /usr/share/fedora-hypr /etc/skel'
 check test -f /etc/skel/.config/walker/themes/fh-default/style.css
+# Walker hides "Waiting for elephant..." only on the window of the theme active when it first
+# connects, so a theme that leaves the hint visible keeps showing it beside real results.
+check python3 -c 'import sys, xml.etree.ElementTree as E; h = [o for o in E.parse(sys.argv[1]).iter("object") if o.get("id") == "ElephantHint"]; sys.exit(not (len(h) == 1 and any(p.get("name") == "visible" and p.text == "false" for p in h[0].findall("property"))))' /etc/skel/.config/walker/themes/fh-default/layout.xml
 # fh-window-overview (3-finger swipe up) is walker -m windows: the elephant provider must ship
 check test -f /etc/xdg/elephant/providers/windows.so
 check grep -q "../fedora-hypr/current/theme/swayosd.css" /etc/skel/.config/swayosd/style.css

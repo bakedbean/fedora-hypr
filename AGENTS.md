@@ -518,6 +518,10 @@ A failed CI build is safe: the machine keeps its last good image.
 - QEMU adds a default VGA device unless `-vga none`; with two GPUs Hyprland renders on the one
   the window doesn't show. Black screen + captured keyboard = compositor running, look at outputs.
 - Walker 2.x needs the `elephant` daemon; both are started from `autostart.lua`.
+- Walker hides its "Waiting for elephant..." label only on the window of the theme in use when it
+  first connects (on its first non-dmenu open), so a theme layout that leaves `ElephantHint` visible
+  shows it beside real results all session whenever another theme (e.g. wsx's `-t wsx` menu) opened
+  first. Every theme's `ElephantHint` needs `visible=false`, as upstream's default does; check.sh asserts it for fh-default.
 - `xdg-terminal-exec` needs `X-TerminalArg*` keys in the terminal's `.desktop` (shipped in skel).
 - `pkill <name>` can match the calling `fh-restart-<name>` script; use `pkill -x`.
 - The theme engine builds a sed script from `colors.toml`; values are escaped for `\ | &`
