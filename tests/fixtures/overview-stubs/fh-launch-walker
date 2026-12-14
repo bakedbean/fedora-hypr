@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub for check.sh's fh-window-overview checks: logs instead of opening Walker.
+echo "walker $*" >>"$OVERVIEW_LOG"

@@ -1,0 +1,21 @@
+# hyprshell: the window overview fh-window-overview opens (3-finger swipe up, SUPER + CTRL + UP).
+# Image-owned default; fh-launch-hyprshell uses ~/.config/hyprshell/config.toml instead if it exists
+# (copy this file there to change it). Reference: `hyprshell config explain`.
+version = 4
+
+[windows]
+# each workspace is drawn at 1/(15 - scale) of its monitor (0 < scale < 15): 9.5 = 1/5.5, so a
+# row of five still fits the screen
+scale = 9.5
+items_per_row = 5
+
+[windows.overview]
+# hyprshell insists on owning a key for the overview; SUPER + F24 is one nothing else uses.
+# fh-window-overview opens it over hyprshell's socket instead (`hyprshell socat '"OpenOverview"'`).
+key = "F24"
+modifier = "super"
+
+[windows.overview.launcher]
+# The overview has a search box (apps, calc, web search); its result list shows only once you type,
+# so the workspaces stay the point. App launching is still Walker's job (SUPER + SPACE).
+show_when_empty = false

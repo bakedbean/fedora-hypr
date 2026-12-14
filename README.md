@@ -106,10 +106,14 @@ up; it retries every minute until every app is present. Watch it with
 **Fingerprint:** PAM is already configured for fingerprint auth (login, sudo, polkit, hyprlock). Run
 `fh-setup-fingerprint` (or Setup → Fingerprint in the `fh-menu`) to enrol a finger.
 
-**Window overview:** swipe up with three fingers (or `SUPER + CTRL + UP`) for a list of every
-window on every workspace; pick one and you land on its workspace with it focused (`fh-window-overview`,
-Walker's `windows` provider). The three-finger left/right workspace swipe in your `input.lua` is
-unaffected.
+**Window overview:** swipe up with three fingers (or `SUPER + CTRL + UP`) to see every workspace
+drawn with its windows ([hyprshell](https://github.com/h3rmt/hyprshell)'s overview); click a window
+and you land on its workspace with it focused, swipe up again (or `Esc`) to close it. Windows are shown
+as their icon and title, not live previews. Typing searches apps, like a small launcher. Its
+config is `/usr/share/fedora-hypr/default/hyprshell/config.toml`; copy it to
+`~/.config/hyprshell/config.toml` to change it (tile size, workspaces per row) and log in again.
+If the hyprshell daemon isn't running, `fh-window-overview` falls back to Walker's list of every window.
+The three-finger left/right workspace swipe in your `input.lua` is unaffected.
 
 **Editor:** Neovim (`nvim`) is the system default for `EDITOR` and `VISUAL`, in login
 shells and desktop services. Override them in your shell config or

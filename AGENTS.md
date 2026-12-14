@@ -29,7 +29,7 @@ build/15-initramfs.sh      dracut rebuild so the Plymouth theme is in the initra
 build/20-services.sh       systemctl enable/disable, authselect, cleanup; COPR repo files removed here; gschema compile
 system/                    copied verbatim onto / in the image
   usr/bin/fh-*             ~100 helper scripts (menu, theme, capture, toggles, launchers, first-boot, update-check, screensaver)
-  usr/bin/{wsx,waybar-docker}  Rust binaries from the rust-build stage (author's Waybar modules)
+  usr/bin/{wsx,waybar-docker,hyprshell}  Rust binaries from the rust-build stage (author's Waybar modules; hyprshell = window overview)
   etc/environment.d/50-fedora-hypr.conf  FH_PATH only (environment.d cannot expand $HOME/${XDG_RUNTIME_DIR})
   usr/share/uwsm/env       session env sourced by uwsm's sh preloader: ~/.local/bin on PATH, DOCKER_HOST (podman socket)
   usr/share/fedora-hypr/
@@ -439,7 +439,20 @@ Rust binaries not packaged anywhere (`wsx`, `waybar-docker`) are built in the `r
 Containerfile (`registry.fedoraproject.org/fedora:44` + cargo; rustc 1.98 there, wsx needs ≥1.85). wsx is
 pinned by `ARG WSX_REF` (a commit of github.com/bakedbean/workspacex) — bump it to update wsx; waybar-docker
 is `cargo install`ed by version. Cargo registry and target dirs are `--mount=type=cache`d, so a rebuild
-after a bump is incremental (~2 min cold). The stage does not ship; only the two binaries are copied.
+after a bump is incremental (~2 min cold). The stage does not ship; only the binaries are copied.
+`hyprshell` (github.com/h3rmt/hyprshell, GTK4 + gtk4-layer-shell + libadwaita) is `cargo install`ed in its own
+RUN, pinned by `ARG HYPRSHELL_VERSION` (~3.5 min cold, `-devel` packages installed in that RUN; the runtime libs
+already come with walker/ghostty). It is the visual window overview: `fh-launch-hyprshell` (autostart.lua)
+runs the daemon with `default/hyprshell/config.toml` unless `~/.config/hyprshell/config.toml` exists, and
+`fh-window-overview` (3-finger swipe up, SUPER+CTRL+UP) opens it with `hyprshell socat '"OpenOverview"'` — the
+same call toggles it shut — falling back to `walker -m windows` only when no daemon runs. hyprshell insists on
+owning a key for the overview and registers it itself at runtime over Hyprland's IPC, so it
+does not appear in `binds_test.sh`: the config gives it SUPER+F24, which nothing else uses. **4.10.x needs
+Hyprland ≥ 0.57**: its workspace struct requires the `address`/`type` fields 0.57 added to
+`hyprctl workspaces -j`, and on 0.56 every overview open failed with "loading hyprland data failed" (it only
+warns about the version at start). 4.9.x and older set binds with `hyprctl keyword` and need a Hyprland
+plugin, so they don't work with a Lua config. 4.11 (alpha as of 2026-12) moves the config to a redesigned
+TOML format: re-check `hyprshell config check` on the shipped config when bumping (`tests/check.sh` does).
 `ngrok` (no RPM or COPR) comes from the `ngrok-fetch` stage: the `.deb` from ngrok's apt repo, pinned by
 `ARG NGROK_VERSION`/`NGROK_SHA256` and hash-checked, with only its static binary copied to `/usr/bin/ngrok`.
 `tether` (iPhone bridge, github.com/zackb/tether; no COPR) comes from the `tether-fetch` stage: upstream's

@@ -182,7 +182,7 @@ check bash -c 'sed "s|//.*||" /usr/share/fedora-hypr/default/waybar/config.jsonc
 check bash -c 'sed "s|//.*||" /etc/skel/.config/waybar/config.jsonc | jq .'
 check bash -c '! grep -rn "@import \"~" /usr/share/fedora-hypr /etc/skel'
 check test -f /etc/skel/.config/walker/themes/fh-default/style.css
-# fh-window-overview (3-finger swipe up) is walker -m windows: the elephant provider must ship
+# fh-window-overview (3-finger swipe up) falls back to walker -m windows without hyprshell: the elephant provider must ship
 check test -f /etc/xdg/elephant/providers/windows.so
 check grep -q "../fedora-hypr/current/theme/swayosd.css" /etc/skel/.config/swayosd/style.css
 check bash -c '! grep -q dbus-update-activation-environment /usr/share/fedora-hypr/default/hypr/autostart.lua'
@@ -256,6 +256,18 @@ check bash -c 'DOCKER_HOST=unix:///nonexistent timeout 10 waybar-docker | jq -e 
 # hyprshell: the window overview behind fh-window-overview. GTK4 + layer-shell from the package layer.
 check bash -c 'hyprshell --version | grep -q "^hyprshell 4\."'
 check bash -c '! ldd /usr/bin/hyprshell | grep -q "not found"'
+check bash -c 'HOME=$(mktemp -d) hyprshell config check -c /usr/share/fedora-hypr/default/hyprshell/config.toml'
+# the daemon runs the image's config unless the user has their own
+check bash -c 'h=$(mktemp -d) && [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = /usr/share/fedora-hypr/default/hyprshell/config.toml ]'
+check bash -c 'h=$(mktemp -d) && mkdir -p $h/.config/hyprshell && touch $h/.config/hyprshell/config.toml &&
+  [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = $h/.config/hyprshell/config.toml ]'
+# started once at Hyprland start (autostart_cmds: tests/hypr_autostart.lua, above)
+check test "$(grep -cxF "$(printf 'start\tuwsm-app -- fh-launch-hyprshell')" <<<"$autostart_cmds")" = 1
+# fh-window-overview, with stub hyprshell/fh-launch-walker (tests/fixtures/overview-stubs): opens the
+# overview over the socket when a daemon runs, Walker's window list only when none does
+ovw='t=$(mktemp -d); cp /tests/fixtures/overview-stubs/* $t/; export PATH=$t:$PATH OVERVIEW_LOG=$t/log'
+check bash -c "$ovw"'; fh-window-overview && [ "$(cat $t/log)" = "walker -m windows" ]'
+check bash -c "$ovw"'; m=run; $t/hyprshell $m & d=$!; sleep 0.5; fh-window-overview; r=$?; kill $d; [ $r = 0 ] && [ "$(cat $t/log)" = "hyprshell socat \"OpenOverview\"" ]'
 # Session env via uwsm's shell preloader (/usr/share/uwsm/env, found through XDG_DATA_DIRS):
 # ~/.local/bin on PATH for Waybar's custom modules, DOCKER_HOST with a real runtime dir.
 # environment.d must NOT carry either: it cannot expand $HOME/${XDG_RUNTIME_DIR}.

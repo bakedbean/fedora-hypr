@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub hyprshell for check.sh's fh-window-overview checks: `run` stays alive as a fake daemon
+# (no exec, so its command line still reads ".../hyprshell run"); everything else is logged.
+if [[ $1 == run ]]; then
+  sleep 30 &
+  wait
+  exit 0
+fi
+echo "hyprshell $*" >>"$OVERVIEW_LOG"
