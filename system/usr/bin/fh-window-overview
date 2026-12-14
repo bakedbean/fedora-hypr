@@ -1,6 +1,16 @@
 #!/usr/bin/env bash
-# Every open window on every workspace in one picker; choosing one focuses it,
-# switching to its workspace (Hyprland's response to a foreign-toplevel activate).
-# Bound to a three-finger swipe up and SUPER + CTRL + UP (default/hypr/input.lua,
-# default/hypr/bindings/utilities.lua).
-exec fh-launch-walker -m windows "$@"
+# Every open window on every workspace, with live previews, one overlay per monitor
+# (fedora-hypr-overview, built from overview/ in the source repo). Picking a window
+# focuses it, switching to its workspace. Running this while it is open closes it, so
+# the bindings toggle it: three-finger swipe up (default/hypr/input.lua) and
+# SUPER + CTRL + UP (default/hypr/bindings/utilities.lua); --close (the swipe down)
+# only ever closes.
+#
+# If the overview cannot start at all (exit 2: no EGL, no layer shell, ...), fall back
+# to Walker's window list so the binding still does something useful.
+fedora-hypr-overview "$@"
+rc=$?
+if [[ $rc -eq 2 && " $* " != *" --close "* ]]; then
+  exec fh-launch-walker -m windows
+fi
+exit "$rc"

@@ -195,7 +195,8 @@ check test -f /etc/skel/.config/walker/themes/fh-default/style.css
 # Walker hides "Waiting for elephant..." only on the window of the theme active when it first
 # connects, so a theme that leaves the hint visible keeps showing it beside real results.
 check python3 -c 'import sys, xml.etree.ElementTree as E; h = [o for o in E.parse(sys.argv[1]).iter("object") if o.get("id") == "ElephantHint"]; sys.exit(not (len(h) == 1 and any(p.get("name") == "visible" and p.text == "false" for p in h[0].findall("property"))))' /etc/skel/.config/walker/themes/fh-default/layout.xml
-# fh-window-overview (3-finger swipe up) is walker -m windows: the elephant provider must ship
+# fh-window-overview falls back to walker -m windows when the overview cannot start: the
+# elephant provider must ship
 check test -f /etc/xdg/elephant/providers/windows.so
 check grep -q "../fedora-hypr/current/theme/swayosd.css" /etc/skel/.config/swayosd/style.css
 check bash -c '! grep -q dbus-update-activation-environment /usr/share/fedora-hypr/default/hypr/autostart.lua'
@@ -266,6 +267,27 @@ check command -v direnv
 check bash -c 'HOME=$(mktemp -d) wsx --version'
 # no socket in the build container: waybar-docker must still emit a JSON module payload and exit 0
 check bash -c 'DOCKER_HOST=unix:///nonexistent timeout 10 waybar-docker | jq -e .class'
+# The window overview (overview/ crate): fh-window-overview runs it.
+check command -v fedora-hypr-overview
+check grep -q '^fedora-hypr-overview "\$@"' /usr/bin/fh-window-overview
+check bash -c 'fedora-hypr-overview --help | grep -q -- --close'
+# everything it dlopens (EGL/GLES/wayland-egl/gbm, libwayland for the shared connection) and its font
+for l in libEGL.so.1 libGLESv2.so.2 libwayland-egl.so.1 libgbm.so.1 libwayland-client.so.0; do
+  check bash -c "ldconfig -p | grep -q '$l '"
+done
+check bash -c 'test -f "$(fc-match -f %{file} sans:bold)"'
+# the layout of a fixture desktop (two monitors, one rotated, a named and a special workspace, an
+# unmapped client, a disabled monitor): sections in order, every tile on its monitor
+ovl=$(timeout 10 fedora-hypr-overview --dump-layout /tests/fixtures/overview 2>/dev/null)
+check jq -e '[.[].monitor] == ["eDP-1", "DP-2"]' <<<"$ovl"
+check jq -e '[.[1].sections[].label] == ["10", "mail", "scratch (special)"] and ([.[0].sections[].active] == [false, true])' <<<"$ovl"
+check jq -e '[.[].sections[].windows[].address] | sort == ["0xa1","0xa2","0xa3","0xa4","0xa5","0xa6"]' <<<"$ovl"
+check jq -e '{"eDP-1": [1600, 1000], "DP-2": [1440, 2560]} as $s | all(.[]; .monitor as $m | all(.sections[].windows[].tile; .[0] >= 0 and .[1] >= 0 and .[0] + .[2] <= $s[$m][0] and .[1] + .[3] <= $s[$m][1]))' <<<"$ovl"
+# no compositor: it exits 2 (fh-window-overview then falls back to Walker); --close with nothing open is a no-op
+check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview; test $? -eq 2'
+check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview --close'
+# a running overview is closed by the next invocation: a stand-in listener on its socket gets "close"
+check bash -c 'rt=$(mktemp -d); export XDG_RUNTIME_DIR=$rt HYPRLAND_INSTANCE_SIGNATURE=t; s=$rt/fedora-hypr-overview-t.sock; timeout 5 python3 -c "import socket,sys; l=socket.socket(socket.AF_UNIX); l.bind(sys.argv[1]); l.listen(); c,_=l.accept(); sys.exit(0 if c.recv(16).startswith(b\"close\") else 1)" $s & sleep 0.5; timeout 5 fedora-hypr-overview && wait $!'
 # Session env via uwsm's shell preloader (/usr/share/uwsm/env, found through XDG_DATA_DIRS):
 # ~/.local/bin on PATH for Waybar's custom modules, DOCKER_HOST with a real runtime dir.
 # environment.d must NOT carry either: it cannot expand $HOME/${XDG_RUNTIME_DIR}.

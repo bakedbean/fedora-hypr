@@ -1,0 +1,11 @@
+[
+  {"id": 0, "name": "eDP-1", "width": 2400, "height": 1500, "x": 0, "y": 0, "scale": 1.5, "transform": 0,
+   "focused": true, "disabled": false,
+   "activeWorkspace": {"id": 3, "name": "3"}, "specialWorkspace": {"id": 0, "name": ""}},
+  {"id": 1, "name": "DP-2", "width": 3840, "height": 2160, "x": 1600, "y": 0, "scale": 1.5, "transform": 1,
+   "focused": false, "disabled": false,
+   "activeWorkspace": {"id": 10, "name": "10"}, "specialWorkspace": {"name": "special:scratch", "type": "special"}},
+  {"id": 2, "name": "HDMI-A-1", "width": 1920, "height": 1080, "x": 0, "y": 0, "scale": 1, "transform": 0,
+   "focused": false, "disabled": true,
+   "activeWorkspace": {"id": 0, "name": ""}, "specialWorkspace": {"name": ""}}
+]

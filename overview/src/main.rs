@@ -43,7 +43,7 @@ it. If it is already open, it closes instead (--close: only ever close).
 
   click, Enter, Space     focus the window
   arrows, h/j/k/l, Tab    move the selection
-  middle click, x, q, Del close the window
+  middle click, q, Del    close the window
   Esc, click outside      close the overview
 
 --timeout SECS  exit after SECS whatever happens (for testing)
