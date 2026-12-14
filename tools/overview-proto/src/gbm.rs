@@ -176,3 +176,14 @@ pub fn fourcc_str(f: u32) -> String {
         format!("{f:#x}")
     }
 }
+
+impl Bo {
+    /// Size of the whole buffer object in bytes (all planes, incl. compression
+    /// metadata), as the kernel reports it for the dmabuf.
+    pub fn bytes(&self) -> u64 {
+        self.planes
+            .first()
+            .and_then(|p| rustix::fs::seek(&p.fd, rustix::fs::SeekFrom::End(0)).ok())
+            .unwrap_or(0)
+    }
+}
