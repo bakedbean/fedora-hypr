@@ -24,3 +24,14 @@ hl.config({
     mouse_move_enables_dpms = true, -- mouse move will trigger wake
   },
 })
+
+-- Three-finger swipe up: every window on every workspace, like Mission Control.
+-- Picking one jumps to its workspace. (The horizontal workspace swipe is in the
+-- user's ~/.config/hypr/input.lua.)
+hl.gesture({
+  fingers = 3,
+  direction = "up",
+  action = function()
+    hl.exec_cmd("fh-window-overview")
+  end,
+})

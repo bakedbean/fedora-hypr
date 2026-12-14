@@ -4,6 +4,7 @@
 -- Menus.
 fh.bind("SUPER + SPACE", "Launch apps", "fh-launch-walker")
 fh.bind("SUPER + CTRL + E", "Emoji picker", "fh-launch-walker -m symbols")
+fh.bind("SUPER + CTRL + UP", "Window overview (all workspaces)", "fh-window-overview")
 fh.bind("SUPER + CTRL + C", "Capture menu", "fh-menu capture")
 fh.bind("SUPER + CTRL + O", "Toggle menu", "fh-menu toggle")
 fh.bind("SUPER + ALT + SPACE", "fedora-hypr menu", "fh-menu")
