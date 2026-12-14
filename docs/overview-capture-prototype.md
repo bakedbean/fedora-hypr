@@ -259,7 +259,7 @@ guarantee of the format.
 ### 2. Synchronisation
 
 Probed on every capture (a review pointed out where the first version of this section overclaimed;
-the decisive test below was added because of it):
+the timing test and its control below were added because of it):
 
 - **At `ready`, no write fence is pending on the buffer.** The dmabuf never had an unsignalled write
   fence when `ready` arrived (`poll(POLLIN)` on its fd, 0 in several thousand captures, no poll
@@ -269,18 +269,24 @@ the decisive test below was added because of it):
   unsignalled fence (`poll(POLLOUT)` fails) in 100 % of cases. No write was pending a moment earlier,
   and the compositor has no capture into that buffer in flight, so that fence is our read: iris
   attaches implicit fences to imported buffers.
-- **Hyprland waits for our read before writing again: tested directly.** `--read-load 300` makes our
+- **Hyprland waits for our read before writing again (timing test plus control).** `--read-load 300` makes our
   read take 44 ms of GPU time (the downscale drawn 300 times). `--pool 1 --reuse flush` hands the one
   buffer back for the next window's capture as soon as that read is flushed. Three windows took turns
   through that buffer. A compositor that ignored our fence would write and report `ready` about one
   refresh later, while our read still had ~25 ms to go. Instead, **0 of 134** captures reported
   `ready` before our read had finished. Capture latency went from 4–7 ms (`--reuse fence`, same load)
   to **41–45 ms**, i.e. our read's duration. The capture timestamp → `ready` interval went from 1.5 ms
-  to 32–35 ms: Hyprland timestamped the frame, waited for our fence, then wrote. The earlier
-  unloaded version of this check (0 of 1,149) could not tell waiting apart from our read simply
-  finishing first. This one can.
+  to 32–35 ms. The earlier unloaded version of this check (0 of 1,149) could not tell waiting apart
+  from our read simply finishing first. This one can, but on its own it cannot tell a wait on our
+  fence from Hyprland's copy queueing behind our long GPU job. **Control:** `--busy-load 1000` keeps
+  our GPU just as busy (86 % vs 86–94 %), in a separate batch that never touches the capture buffer,
+  with the same `--pool 1 --reuse flush`. Capture latency stayed at one refresh (15.3 ms p50), our
+  read finished in 0.6 ms, and again 0 of 289 were early. So the delay follows the fence on the
+  buffer, not GPU load. That is consistent with Hyprland's copy waiting on the buffer's implicit
+  (reservation) fence. The dependency itself was not traced (e.g. with i915 tracepoints).
 
-So on i915 with Hyprland 0.57 **no explicit sync is needed**: implicit sync orders both directions.
+So on i915 with Hyprland 0.57 **no explicit sync was needed**: Hyprland's next write into a buffer
+waited for our read, and no write fence was ever pending when `ready` arrived.
 A real client can still wait on its own fence before reusing a buffer (`--reuse fence`): it costs
 no CPU, only pool throughput, and it is the safe choice on a driver or compositor that drops
 implicit sync. ext_image_copy_capture v1 has no explicit-sync route for the capture buffer anyway.
@@ -389,10 +395,10 @@ filter matched to the scale does the job in the one draw. The filter costs nothi
   damage only the tiles that changed. Hyprland's cost follows the overlay's commits: a pooled
   overview that commits on every tile change costs twice as much as subsurfaces. Capped at 10–20/s,
   it costs between 25 % more and somewhat less.
-- **Synchronisation:** on i915 + Hyprland 0.57, implicit sync covers both directions: no write
-  fence is pending at `ready`, and Hyprland's next write into a buffer waits for our read (tested
-  with a deliberately slow read). Still wait on an EGL fence before reusing a buffer unless the target
-  is known to honour implicit sync: it is free on the CPU and costs only pool throughput. Do the
+- **Synchronisation:** on i915 + Hyprland 0.57 no explicit sync was needed: no write fence was
+  pending at `ready`, and Hyprland's next write into a buffer waited for our read (a deliberately
+  slow read, with a GPU-load control). Still wait on an EGL fence before reusing a buffer unless the
+  target is known to honour implicit sync: it is free on the CPU and costs only pool throughput. Do the
   downscale off the presentation path (its own context), flip a tile only when its fence signals,
   and don't rewrite a tile texture before the frame that sampled it has finished.
 - **Never unkillable:** keep Esc, the layer surface's `closed`, and a hard timeout. The overlay has
