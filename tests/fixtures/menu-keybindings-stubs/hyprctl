@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Stub hyprctl for fh-menu-keybindings checks: `binds` replays Hyprland 0.57's plain output
+# (binds-0.57.txt, captured from a nested 0.57.2 session on the skel config), `dispatch` logs.
+case "$1" in
+  binds) cat "$(dirname "$0")/binds-0.57.txt" ;;
+  monitors) echo '[{"focused": true, "height": 1000}]' ;;
+  dispatch) shift; printf '%s\n' "$*" >>"$STUB_DIR/dispatch"; echo ok ;;
+  *) exit 0 ;;
+esac

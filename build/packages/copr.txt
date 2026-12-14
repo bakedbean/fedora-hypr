@@ -1,6 +1,5 @@
-# dtutila/hyprland
-# pinned to the 0.56 series until installed accounts have migrated to the Lua config (AGENTS.md, "Hyprland config (Lua)")
-hyprland-0.56*
+# lionheartp/Hyprland (also brings the shared libs: hyprutils, hyprlang, aquamarine, …; see the repo's includepkgs)
+hyprland
 hyprlock
 hypridle
 hyprpicker

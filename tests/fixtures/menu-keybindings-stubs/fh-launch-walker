@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub menu: picks the line whose text ends with "→ $PICK".
+grep -m1 -- "→ $PICK\$"

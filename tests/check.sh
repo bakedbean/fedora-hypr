@@ -19,8 +19,15 @@ check test -x /usr/libexec/hyprpolkitagent
 # magenta.nvim runs every sandboxed command as `strace -f -qq -e trace=file,... -o FILE -- bash -c CMD`
 # and parses the trace; existence is not enough, ptrace has to actually work.
 check bash -c 't=$(mktemp); strace -f -qq -e trace=file,network,process -e signal=none -o "$t" -- bash -c "cat /etc/os-release >/dev/null" && grep -q "openat(" "$t"'
-# pinned to 0.56.x until installed accounts have migrated to Lua (AGENTS.md, "Hyprland config (Lua)")
-check bash -c "rpm -q hyprland | grep -q '^hyprland-0.56'"
+# 0.57+ (Lua-only config) from lionheartp/Hyprland, with the libs every hypr* package links from the same COPR
+check bash -c 'v=$(rpm -q --qf "%{VERSION}" hyprland) && [ "$(printf "0.57\n%s\n" "$v" | sort -V | head -1)" = 0.57 ]'
+# every installed hypr-stack package (hyprland-preview-share-picker is whelanh's, on purpose)...
+check bash -c 'l=$(rpm -qa --qf "%{NAME}\t%{VENDOR}\n" "hypr*" aquamarine uwsm "xdg-desktop-portal-hyprland*" | grep -v "^hyprland-preview-share-picker	") &&
+  [ "$(wc -l <<<"$l")" -ge 17 ] && ! grep -v "lionheartp\$" <<<"$l"'
+# ...and every hypr lib the compositor, lock and idle daemon really load, so a lib that slipped past
+# includepkgs and resolved from another repo fails here rather than at runtime
+check bash -c 'libs=$(ldd /usr/bin/Hyprland /usr/bin/hyprlock /usr/bin/hypridle | grep -oE "/[^ ]*lib(hypr|aquamarine)[^ ]*" | sort -u) &&
+  [ -n "$libs" ] && ! rpm -qf --qf "%{VENDOR}\n" $libs | grep -v lionheartp'
 check rpm -q fprintd
 check command -v chromium-browser
 check command -v swayosd-server
@@ -30,7 +37,7 @@ check rpm -q nerd-fonts-jetbrainsmono nerd-fonts-firacode jetbrains-mono-fonts \
       libva-intel-media-driver xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
       qt5-qtwayland qt6-qtwayland podman-docker gnome-keyring-pam fprintd-pam iwd
 # No third-party repos left in the runtime image
-check bash -c '! ls /etc/yum.repos.d/ | grep -Eq "^(dtutila|washkinazy|mineiro|agaspar|whelanh|scottames|tailscale)"'
+check bash -c '! ls /etc/yum.repos.d/ | grep -Eq "^(lionheartp|washkinazy|mineiro|agaspar|whelanh|scottames|tailscale)"'
 
 # --- Task 3: session plumbing
 check test -f /etc/greetd/config.toml
@@ -127,19 +134,18 @@ check grep -qx io.dbeaver.DBeaverCommunity /usr/share/fedora-hypr/flatpaks.txt
 check bash /tests/theme_test.sh
 
 # --- Task 6: default config + skel
-# Hyprland refuses to run as root without --i-am-really-stupid, and needs
-# XDG_RUNTIME_DIR set even for a headless --verify-config; check.sh runs as
-# root in the build container, so both are supplied here.
-check bash -c '
-  export HOME=$(mktemp -d); cp -r /etc/skel/. "$HOME"; export FH_PATH=/usr/share/fedora-hypr
-  export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 "$XDG_RUNTIME_DIR"
-  FH_THEME_SKIP_BACKGROUND=1 fh-theme-set tokyo-night
-  Hyprland --verify-config --i-am-really-stupid'
+# Headless --verify-config needs XDG_RUNTIME_DIR, and runs as an unprivileged user (as a real
+# session does): as root, Hyprland 0.57 binds its event socket at "/.socket2.sock" (the instance
+# path is empty when verifying) and then segfaults adding it to the event loop verify mode lacks.
+verify_as_nobody() {
+  local home rt; home=$(mktemp -d) rt=$(mktemp -d)
+  cp -r /etc/skel/. "$home"; chown -R nobody "$home" "$rt"; chmod 700 "$rt"
+  runuser -u nobody -- env -i PATH=/usr/bin:/usr/sbin HOME="$home" FH_PATH=/usr/share/fedora-hypr \
+    XDG_RUNTIME_DIR="$rt" FH_THEME_SKIP_BACKGROUND=1 bash -c "$1"
+}
+check verify_as_nobody 'fh-theme-set tokyo-night && Hyprland --verify-config'
 # a FRESH skel HOME with no theme rendered yet must still load (the theme module is optional)
-check bash -c '
-  export HOME=$(mktemp -d); cp -r /etc/skel/. "$HOME"; export FH_PATH=/usr/share/fedora-hypr
-  export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 "$XDG_RUNTIME_DIR"
-  Hyprland --verify-config --i-am-really-stupid'
+check verify_as_nobody 'Hyprland --verify-config'
 # hypridle/hyprlock only search ~/.config/hypr, so their configs live in skel (users own them)
 check test -f /etc/skel/.config/hypr/hypridle.conf
 check test -f /etc/skel/.config/hypr/hyprlock.conf
@@ -191,11 +197,25 @@ check grep -Eq '^-?auth +optional +pam_gnome_keyring.so' /etc/pam.d/greetd
 check grep -Eq '^-?session +optional +pam_gnome_keyring.so auto_start' /etc/pam.d/greetd
 check test -f /usr/lib64/security/pam_gnome_keyring.so
 check grep -q -- '--dmenu --maxheight "$menu_height" --minheight "$menu_height"' /usr/bin/fh-menu-keybindings
-# Lua binds report dispatcher __lua in `hyprctl binds`; the menu recovers them by evaluating
-# hyprland.lua with the standalone interpreter (its Lua harness must keep working)
+# `hyprctl binds` does not say what a Lua bind runs (0.57: `HL.Dispatcher(exec_cmd)` + an opaque
+# arg); the menu recovers it by evaluating hyprland.lua with the standalone interpreter
 check command -v lua
 check bash -c 'grep -q "command -v lua" /usr/bin/fh-menu-keybindings && grep -q "__fh_dispatcher" /usr/bin/fh-menu-keybindings'
-# its cache is keyed on the Lua sources too: `hyprctl binds` shows only __lua for a command change
+# ...behaviourally, against 0.57's real output: picking "Terminal" runs its command, not
+# `dispatch HL.Dispatcher(exec_cmd) 14`; description-less Lua binds (lid switch) stay hidden
+menu_keys() {  # menu_keys <description to pick> [--print]; prints the menu (--print) or what it dispatched
+  local t; t=$(mktemp -d); mkdir -p "$t/h" "$t/rt"; cp -r /etc/skel/. "$t/h"; : >"$t/dispatch"
+  env PATH=/tests/fixtures/menu-keybindings-stubs:$PATH HOME="$t/h" XDG_RUNTIME_DIR="$t/rt" \
+    XDG_CACHE_HOME="$t/cache" STUB_DIR="$t" PICK="$1" fh-menu-keybindings ${2:+"$2"} && cat "$t/dispatch"
+}
+menu_runs_terminal() { menu_keys Terminal | grep -qF 'hl.dsp.exec_cmd("uwsm-app -- alacritty'; }
+menu_lists_lua_binds() {
+  local out; out=$(menu_keys - --print) || return 1
+  grep -q '→ Volume up$' <<<"$out" && ! grep -qE 'Lid Switch|HL\.Dispatcher|function: 0x' <<<"$out"
+}
+check menu_runs_terminal
+check menu_lists_lua_binds
+# its cache is keyed on the Lua sources too: `hyprctl binds` names no command, so a command-only edit
 check grep -qF '"$HOME"/.config/hypr/*.lua' /usr/bin/fh-menu-keybindings
 check grep -q 'FH_PATH:=/usr/share/fedora-hypr' /usr/bin/fh-hyprland-toggle
 check bash -c 'grep -q fh-theme-set-gnome /usr/bin/fh-theme-set && grep -q fh-restart-btop /usr/bin/fh-theme-set'

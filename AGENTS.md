@@ -161,8 +161,11 @@ Hyprland 0.56 deprecates hyprlang and shows a 15 s ".conf config format … remo
 every login whenever the config is legacy (`CCompositor::performUserChecks`, unconditional on
 `CONFIG_LEGACY`; no option silences it); 0.57 drops the format. The config is Lua, re-ported from
 upstream v4.0.4's layout with fedora-hypr's own content (our binds, rules, opacities, blur, autostart).
-Hyprland is **still pinned to 0.56.x** (`build/packages/copr.txt`): unpin only once installed accounts
-have been through the migration below, since 0.56 is the release that reads both formats.
+The image ships **0.57.x** (lionheartp/Hyprland, see "Package sourcing"), which reads only Lua. It stayed
+pinned to 0.56.x — the release that reads both formats — until the author's machine had been through the
+migration below (2026-12); the migration machinery stays, because an account that never logged in on a
+0.56 Lua build still arrives with only `hyprland.conf`, and 0.57 would otherwise start it with no config.
+A `bootc rollback` to a 0.56 image keeps working (0.56 reads the Lua config too).
 
 Loading: `~/.config/hypr/hyprland.lua` (skel) `dofile`s `$FH_PATH/default/hypr/bootstrap.lua`, which puts
 `~/.config/?.lua` and `$FH_PATH/?.lua` on `package.path` and drops cached modules so `hyprctl reload`
@@ -413,8 +416,19 @@ customised it — otherwise it leaves fedora-hypr's HYPEDORA default in place.
 ## Package sourcing
 
 Hyprland is **not in Fedora repos** (retired since F43 after a hyprutils SONAME break).
-Sources, all pinned in `build/repos/*.repo` with `includepkgs` except the Hyprland one:
-- `dtutila/hyprland` — hyprland, hyprlock, hypridle, hyprpicker, hyprsunset, hyprpolkitagent, hyprshot, xdg-desktop-portal-hyprland, uwsm (F44 + F45 chroots)
+Sources, all pinned in `build/repos/*.repo` with `includepkgs`:
+- `lionheartp/Hyprland` (capital H) — hyprland, hyprlock, hypridle, hyprpicker, hyprsunset, hyprpolkitagent, hyprshot,
+  hyprland-guiutils, xdg-desktop-portal-hyprland, uwsm, **and** the libs they link (hyprutils, hyprlang, hyprgraphics,
+  aquamarine, hyprcursor, hyprwire, hyprtoolkit) (F44 + F45 chroots). The whole stack comes from one COPR:
+  hyprland/hyprlock/hypridle must agree on the lib versions, so never mix in another Hyprland COPR. Its `includepkgs`
+  matters: the COPR also ships kitty, gpu-screen-recorder, wayland-protocols, qt6ct, quickshell… that would shadow
+  Fedora's or agaspar's. A new Hyprland release that needs another lib from it either fails the build with a
+  dependency error or, if Fedora or another repo happens to provide that lib, silently takes it from there —
+  `tests/check.sh` catches the second case: it asserts the version (≥ 0.57), that every installed hypr-stack
+  package's vendor is lionheartp, and the same for each `libhypr*`/`libaquamarine*` that `ldd` shows Hyprland,
+  hyprlock and hypridle loading. Either way, add the lib to `includepkgs`. The version is unpinned on purpose:
+  the weekly fresh build takes whatever lionheartp has built, so a 0.58 with config/API changes arrives that way
+  and has to get past `make check` (every theme/toggle verified, the menu fixture) before it is published. Until 2026-12 the source was `dtutila/hyprland`, which stopped at 0.56.2.
 - `washkinazy/wayland-wm-extras` — walker, elephant, swayosd, nerd-fonts-{jetbrainsmono,firacode}
 - `mineiro/utility-belt` — impala, bluetui
 - `agaspar/omedora-4` — satty, starship, lazygit, lazydocker, mise, gpu-screen-recorder
@@ -594,9 +608,20 @@ A failed CI build is safe: the machine keeps its last good image.
 - **Under a Lua config, `hyprctl dispatch <legacy name>` and `hyprctl keyword` are rejected** ("dispatch in
   lua is a shorthand for hl.dispatch(...)", "keyword can't work with non-legacy parsers. Use eval.").
   Every fh-* call uses the Lua form with the legacy one as fallback (see Conventions).
-- **`hyprctl binds` reports every Lua bind as dispatcher `__lua`.** `fh-menu-keybindings` recovers what
-  each does by running hyprland.lua under the standalone `lua` interpreter against a recording stub
-  (the `lua` package ships for this).
+- **`hyprctl binds` does not say what a Lua bind runs.** 0.56 reported dispatcher `__lua`; 0.57 reports
+  `HL.Dispatcher(<name>)` (or `function: 0x…` for a Lua callback) with an opaque numeric arg — the switch
+  silently broke running a bind from the SUPER+K menu until it was taught the new forms.
+  `fh-menu-keybindings` recovers what each does by running hyprland.lua under the standalone `lua`
+  interpreter against a recording stub (the `lua` package ships for this); `tests/check.sh` drives it
+  against a captured 0.57.2 `hyprctl binds` (`tests/fixtures/menu-keybindings-stubs`). When Hyprland
+  changes that output again, re-capture it from a nested session (`hyprctl -i 0 binds`). Binds whose action is
+  a Lua function (universal copy/paste/cut, zoom) are listed but cannot be run from the menu: the recorder
+  can't serialise a closure, so their record has no dispatcher (selecting one does nothing). True on 0.56 too.
+- **0.57 segfaults on `Hyprland --verify-config` as root** (with `--i-am-really-stupid`): the instance path
+  is empty when verifying, so root manages to bind the event socket at `/.socket2.sock` and then registers
+  it with an event loop verify mode never created. An ordinary user cannot bind under `/` and is fine.
+  Every verification in the tests runs as an unprivileged user (`nobody` in check.sh); if a later check
+  as root "passes", it is probably because an earlier one left `/.socket2.sock` behind.
 - **hyprlang `##` is a literal `#`**: the old gum template wrote `#{{ color }}` and hyprlang folded the
   doubled `#`. Lua strings don't; templates use `{{ color }}`. The converter applies the same rule.
 - **Lua keysym names are case-sensitive where hyprlang wasn't**: `COMMA` doesn't match, `comma` does.
@@ -641,12 +666,12 @@ are the only places the upstream project's name is allowed outside `LICENSE-THIR
 
 ## Current state and open items
 
-**Hyprland 0.57 unpin (follow-up):** the config is Lua and existing accounts migrate on their next
-login (see "Hyprland config (Lua)"); Hyprland stays pinned to 0.56.x until the installed machine has
-logged in on a Lua build and `~/.config/hypr/hyprland.lua` exists there. Not yet seen on a real
-`bootc upgrade` + login (verified in-image and in a nested Hyprland session only; this machine has no
-qemu): after the first update, check `systemctl --user status fh-migrate-hypr-lua`, the notification,
-`hyprctl configerrors`, and that no deprecation banner appears.
+**Hyprland 0.57 (2026-12):** the image moved from 0.56.2 (dtutila) to 0.57.x (lionheartp) once the
+author's machine had migrated to the Lua config (`hyprland.lua` in place, `hyprctl configerrors` empty).
+Verified in-image (`make check`) and in a nested 0.57.2 session from the built image (no config errors,
+all binds loaded, no deprecation banner). Not yet seen on a real `bootc upgrade` + login: after the
+update, check `hyprctl version`, `hyprctl configerrors`, SUPER+K running a bind, and the lock screen
+(hyprlock/hypridle moved COPR too).
 
 Done and verified in the VM: first boot (user, theme render, Flatpaks in background), tuigreet login,
 Hyprland session with Waybar/wallpaper/mako/Walker/SwayOSD/polkit, in-session password change,
