@@ -222,7 +222,9 @@ memory fix proposed by the first: don't present capture buffers, draw them yours
 - on `ready`, the buffer is imported (`EGL_EXT_image_dma_buf_import_modifiers`, cached per view) and
   drawn downscaled into the window's own tile texture with a box filter (`--filter linear` for a
   single bilinear tap). The downscale runs in a second, surfaceless GL context. Tiles are
-  triple-buffered and flip only when their downscale's fence signals;
+  triple-buffered and flip only when their downscale's fence signals. A texture is written again only
+  after the overlay frame that last sampled it is done: if needed, the copy context waits for that
+  frame's fence on the GPU (`eglWaitSyncKHR`). That never happened in the measured runs;
 - the slot goes back to the pool when a sync_file (`EGL_ANDROID_native_fence_sync`) says our GPU read
   finished (`--reuse fence`, default), or as soon as the read is flushed (`--reuse flush`, see
   synchronisation below);
@@ -244,37 +246,52 @@ with clear colour `…08`, and `INVALID` (implicit). Mesa's EGL imports **every 
 sampling**, none external-only. It also lists `…07` (Gen12 MC CCS, external-only), which the compositor
 does not offer. Each offered modifier was forced in turn (`--mod`, which now applies to the ext
 protocol too). All five imported, captured at 60 fps and rendered correctly (checked by screenshot).
-Given the intersection, gbm picks `…08` (3 planes: main, CCS, clear colour). The compressed buffer
-costs no extra memory: for a 1313×900 window, linear and `…08` buffers both measured 6.3 MB (on Gen12
-the CCS lives in the kernel's AUX table, not in the buffer object). So the allocation rule is: the
-compositor's offer ∩ EGL's importable list, minus `INVALID`, and let gbm choose. That was always the
-compressed format here.
+Given the intersection, gbm picks `…08` (3 planes: main, CCS, clear colour). The compressed buffer's
+dmabuf is no larger: for a 1313×900 window, linear and `…08` both measured 6.3 MB. "Measured" means
+the size the kernel reports for the dmabuf (`lseek` to its end; all planes here are one buffer
+object). Whatever compression metadata the driver keeps outside the object (Gen12's AUX mapping) is
+not counted. Every memory figure in this report is that dmabuf size, so read them as close lower
+bounds. So the allocation rule is: the compositor's offer ∩ EGL's importable list, minus `INVALID`,
+and let gbm choose, and re-check the modifier when a buffer is reused for another session. Smaller
+views of a compressed buffer worked every time here. That is an observation on this driver, not a
+guarantee of the format.
 
 ### 2. Synchronisation
 
-Measured on every capture of every run:
+Probed on every capture (a review pointed out where the first version of this section overclaimed;
+the decisive test below was added because of it):
 
-- **The compositor's write is finished at `ready`.** The dmabuf never had an unsignalled write fence
-  when `ready` arrived (0 in several thousand captures, checked with `poll(POLLIN)` on the dmabuf fd).
-  Even if that were not so, i915 implicit sync would make our read wait for the write.
+- **At `ready`, no write fence is pending on the buffer.** The dmabuf never had an unsignalled write
+  fence when `ready` arrived (`poll(POLLIN)` on its fd, 0 in several thousand captures, no poll
+  errors). This shows Hyprland's copy completed or left no implicit fence; it does not prove which.
+  Either way, our read is ordered after any implicit write fence by the kernel.
 - **Our read is visible to the kernel.** Straight after the downscale is flushed, the dmabuf has an
-  unsignalled fence (`poll(POLLOUT)` fails) in 100 % of cases. iris attaches implicit fences to
-  imported buffers.
-- **Hyprland honours it.** With `--reuse flush`, a slot goes back to the pool before our read has
-  finished. At the *next* `ready` on that slot, our earlier read had always finished: 0 of 1,149. Our
-  reads complete about one refresh after `ready` (below), so a compositor that ignored our fence would
-  have overwritten pending reads routinely. So the overlap was genuinely exercised, not avoided by
-  timing. None of the screenshots showed a tile with another window's content.
+  unsignalled fence (`poll(POLLOUT)` fails) in 100 % of cases. No write was pending a moment earlier,
+  and the compositor has no capture into that buffer in flight, so that fence is our read: iris
+  attaches implicit fences to imported buffers.
+- **Hyprland waits for our read before writing again: tested directly.** `--read-load 300` makes our
+  read take 44 ms of GPU time (the downscale drawn 300 times). `--pool 1 --reuse flush` hands the one
+  buffer back for the next window's capture as soon as that read is flushed. Three windows took turns
+  through that buffer. A compositor that ignored our fence would write and report `ready` about one
+  refresh later, while our read still had ~25 ms to go. Instead, **0 of 134** captures reported
+  `ready` before our read had finished. Capture latency went from 4–7 ms (`--reuse fence`, same load)
+  to **41–45 ms**, i.e. our read's duration. The capture timestamp → `ready` interval went from 1.5 ms
+  to 32–35 ms: Hyprland timestamped the frame, waited for our fence, then wrote. The earlier
+  unloaded version of this check (0 of 1,149) could not tell waiting apart from our read simply
+  finishing first. This one can.
 
-So on i915 with Hyprland 0.57 **no explicit sync is needed**. A real client can rely on implicit sync
-for both directions, or wait on its own fence before reuse (`--reuse fence`, safe everywhere at some
-throughput cost). The explicit route (`linux-drm-syncobj` on the capture buffer) does not exist in
-ext_image_copy_capture v1 anyway. Not verified on AMD (amdgpu also does implicit sync on shared
-buffers, but this has not been run there).
+So on i915 with Hyprland 0.57 **no explicit sync is needed**: implicit sync orders both directions.
+A real client can still wait on its own fence before reusing a buffer (`--reuse fence`): it costs
+no CPU, only pool throughput, and it is the safe choice on a driver or compositor that drops
+implicit sync. ext_image_copy_capture v1 has no explicit-sync route for the capture buffer anyway.
+Not verified on AMD (amdgpu also does implicit sync on shared buffers, but this has not been run
+there). Screenshots can only rule out persistent corruption, not a transient torn frame; the timing
+test is what carries the conclusion.
 
-**One unexplained effect.** While the overlay presents frames, our downscale finishes on the GPU about
-one refresh after it was submitted (p50 16–19 ms, from `ready` to fence signalled). With no overlay
-commits it takes ~1 ms (p50 0.94 ms). It is a GPU-side wait: the CPU cost per downscale is ~0.1 ms,
+**One unexplained effect.** In the 18-window scene, while the overlay presents frames, our downscale
+finishes on the GPU about one refresh after it was submitted (p50 16–19 ms, from `ready` to fence
+signalled). With no overlay commits it takes ~1 ms (p50 0.94 ms). With three windows it takes ~1 ms
+(0.9 ms) even while presenting, and 1.7 ms with four, so the delay grows with the scene's load. It is a GPU-side wait: the CPU cost per downscale is ~0.1 ms,
 and a blocking wait on the fence also took 12–18 ms. It is not our own queue: neither a separate GL
 context nor triple-buffered tiles changed it. Presumably the GPU schedules our work behind the
 compositor's frame (Hyprland asks for a high-priority context), but that was not proven. Its only
@@ -319,6 +336,13 @@ it: 2–10 % of a core and 2–6 % GPU busy (the subsurface client is near 0 % G
 with EGL and Mesa loaded. The import + downscale costs ~0.1 ms CPU per capture, and drawing and
 swapping a frame ~0.35 ms.
 
+After the review fixes (frame fences on tile textures, modifier check on slot reuse, error-aware
+polling), spot checks of the EGL rows showed the new tile wait never triggering and no poll errors,
+so the code path measured above is unchanged. The re-check itself ran with the author's screensaver
+open (a fullscreen, constantly animating terminal) as a 19th window. That raised every mode's cost,
+the subsurface baseline too (24 % CPU), so those runs are not in the table. Within them, the
+commit-capped EGL modes stayed level with subsurfaces (20–25 % vs 24 % CPU).
+
 ### 4. Memory, pool vs per window
 
 | 18 windows (16 × 1914×1155-class + smaller) | buffers | memory |
@@ -329,7 +353,7 @@ swapping a frame ~0.35 ms.
 | EGL, shared pool of 8 | 8 | 84 MB |
 | EGL, shared pool of 4 | 4 | **42 MB** |
 
-The pool's slots are sized for the largest window (10.5 MB at 1914×1155), so pool memory is
+(dmabuf sizes, see above.) The pool's slots are sized for the largest window (10.5 MB at 1914×1155), so pool memory is
 N × largest window, independent of the window count. The tiles themselves are small: at most
 18 × 312×188 px × 4 bytes × 3 buffers ≈ 13 MB (less with double buffering). That is GPU memory the
 pool numbers above do not include. The
@@ -365,11 +389,12 @@ filter matched to the scale does the job in the one draw. The filter costs nothi
   damage only the tiles that changed. Hyprland's cost follows the overlay's commits: a pooled
   overview that commits on every tile change costs twice as much as subsurfaces. Capped at 10–20/s,
   it costs between 25 % more and somewhat less.
-- **Synchronisation:** on i915 + Hyprland 0.57, the capture is complete at `ready`, and implicit sync
-  covers both directions (Hyprland waited for our read every time). Still wait on an EGL fence before
-  reusing a buffer unless the target is known to honour implicit sync: it is free on the CPU and
-  costs only pool throughput. Do the downscale off the presentation path (its own context) and flip a
-  tile only when its fence signals.
+- **Synchronisation:** on i915 + Hyprland 0.57, implicit sync covers both directions: no write
+  fence is pending at `ready`, and Hyprland's next write into a buffer waits for our read (tested
+  with a deliberately slow read). Still wait on an EGL fence before reusing a buffer unless the target
+  is known to honour implicit sync: it is free on the CPU and costs only pool throughput. Do the
+  downscale off the presentation path (its own context), flip a tile only when its fence signals,
+  and don't rewrite a tile texture before the frame that sampled it has finished.
 - **Never unkillable:** keep Esc, the layer surface's `closed`, and a hard timeout. The overlay has
   exclusive keyboard focus.
 
