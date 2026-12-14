@@ -1,0 +1,4 @@
+# grub-boot-success.timer runs grub2-set-bootflag, which needs a writable /boot; ostree mounts it
+# read-only, so the unit fails on every login. bootc does not use the flag. Sorts before
+# 90-default-user.preset ("enable grub-boot-success.timer"), so the first match here wins.
+disable grub-boot-success.timer
