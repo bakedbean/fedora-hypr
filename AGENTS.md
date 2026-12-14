@@ -648,6 +648,16 @@ logged in on a Lua build and `~/.config/hypr/hyprland.lua` exists there. Not yet
 qemu): after the first update, check `systemctl --user status fh-migrate-hypr-lua`, the notification,
 `hyprctl configerrors`, and that no deprecation banner appears.
 
+**Visual window overview after the 0.57 unpin (parked, tried 2026-12-13):** `fh-window-overview` (the
+3-finger swipe up / SUPER+CTRL+UP) is Walker's `windows` list for now. hyprshell's overview (workspaces
+drawn with their windows) was the intended upgrade but does not run on 0.56.2: 4.10.11 needs Hyprland
+0.57 (Lua required) and its overview fails with `loading hyprland data failed` because it requires the
+`address`/`type` fields that only 0.57's `hyprctl workspaces -j` emits; 4.9.x uses `hyprctl keyword`
+(rejected under Lua) and builds a Hyprland plugin. On 0.57: build it in the rust-build stage
+(`cargo install --locked`; gtk4, libadwaita, gtk4-layer-shell from Fedora suffice), start its daemon
+from autostart, give its own mandatory overview key an unused combo (e.g. SUPER + F24), and have
+`fh-window-overview` run `hyprshell socat '"OpenOverview"'`.
+
 Done and verified in the VM: first boot (user, theme render, Flatpaks in background), tuigreet login,
 Hyprland session with Waybar/wallpaper/mako/Walker/SwayOSD/polkit, in-session password change,
 theme switching, sshd off. CI publishes to ghcr.
