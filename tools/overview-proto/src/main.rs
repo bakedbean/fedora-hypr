@@ -110,6 +110,8 @@ struct Opts {
     no_display: bool,
     pace_callback: bool,
     idle: bool,
+    no_capture: bool,
+    modifier: Option<u64>,
 }
 
 fn usage() -> ! {
@@ -122,6 +124,9 @@ fn usage() -> ! {
          --no-display     capture but do not attach to the overlay (isolates capture cost)\n\
          --pace ready     request the next frame as soon as one is ready (default)\n\
          --pace callback  request it after the previous one was presented (wl_surface.frame)\n\
+         --no-capture     show the overlay but capture nothing (baseline for the overlay itself)\n\
+         --mod HEX        dmabuf modifier to allocate with for hyprland_toplevel_export\n\
+         \x20                (it does not advertise any; default = gbm's implicit choice)\n\
          --idle           no overlay, no capture: just measure the compositor for --timeout secs\n\
          Esc or the timeout (default 30 s) exits."
     );
@@ -141,6 +146,8 @@ fn parse_opts() -> Opts {
         no_display: false,
         pace_callback: false,
         idle: false,
+        no_capture: false,
+        modifier: None,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -172,6 +179,13 @@ fn parse_opts() -> Opts {
                 }
             }
             "--idle" => o.idle = true,
+            "--no-capture" => o.no_capture = true,
+            "--mod" => {
+                o.modifier = it
+                    .next()
+                    .and_then(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
+                    .or_else(|| usage())
+            }
             "-v" => o.verbose = true,
             "-h" | "--help" => usage(),
             s if s.starts_with("0x") => o.addrs.push(s.to_string()),
@@ -188,6 +202,7 @@ fn parse_opts() -> Opts {
 #[derive(Clone, Debug)]
 struct Client {
     addr: u64,
+    stable_id: String,
     class: String,
     title: String,
     workspace: i64,
@@ -203,6 +218,7 @@ fn parse_client(v: &serde_json::Value) -> Option<Client> {
     let addr = u64::from_str_radix(v["address"].as_str()?.trim_start_matches("0x"), 16).ok()?;
     Some(Client {
         addr,
+        stable_id: v["stableId"].as_str().unwrap_or("").into(),
         class: v["class"].as_str().unwrap_or("").into(),
         title: v["title"].as_str().unwrap_or("").into(),
         workspace: v["workspace"]["id"].as_i64().unwrap_or(0),
@@ -256,6 +272,7 @@ struct Stats {
     lat_ms: Vec<f64>, // request -> ready
     age_ms: Vec<f64>, // compositor timestamp -> ready received
     damage_px: u64,
+    damage_frac_sum: f64, // sum over frames of damaged area / buffer area
 }
 
 struct Target {
@@ -482,7 +499,8 @@ impl App {
             self.fail(ti, "no usable buffer type");
             return;
         };
-        let Some(bi) = self.get_buf(ti, k, f, w, h, s, &[], qh) else {
+        let mods: Vec<u64> = self.o.modifier.into_iter().collect();
+        let Some(bi) = self.get_buf(ti, k, f, w, h, s, &mods, qh) else {
             self.fail(ti, "no free buffer");
             return;
         };
@@ -504,8 +522,14 @@ impl App {
         let mut used = vec![false; self.ext_tops.len()];
         for ti in 0..self.targets.len() {
             let c = self.targets[ti].c.clone();
+            // Hyprland's ext identifier is the client's `stableId` in hyprctl clients -j;
+            // fall back to class + title for a compositor that does not match
             let Some(j) = (0..self.ext_tops.len())
-                .find(|&j| !used[j] && self.ext_tops[j].app_id == c.class && self.ext_tops[j].title == c.title)
+                .find(|&j| !used[j] && !c.stable_id.is_empty() && self.ext_tops[j].identifier == c.stable_id)
+                .or_else(|| {
+                    (0..self.ext_tops.len())
+                        .find(|&j| !used[j] && self.ext_tops[j].app_id == c.class && self.ext_tops[j].title == c.title)
+                })
             else {
                 eprintln!("[{ti}] no ext toplevel matches class={:?} title={:?}", c.class, c.title);
                 continue;
@@ -619,6 +643,10 @@ impl App {
             f.destroy()
         }
         let Some(bi) = t.copy_idx.take() else { return };
+        let area = (t.bufs[bi].w as u64 * t.bufs[bi].h as u64).max(1);
+        if t.st.frames > 1 {
+            t.st.damage_frac_sum += (t.st.damage_px as f64 / area as f64).min(1.0);
+        }
         if no_display {
             t.bufs[bi].busy = false;
             self.request(ti, qh);
@@ -719,6 +747,9 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
                 s.draw_bg(qh);
                 if !s.configured {
                     s.configured = true;
+                    if s.o.no_capture {
+                        return;
+                    }
                     eprintln!("overlay configured {width}x{height} (logical)");
                     match s.o.proto {
                         Proto::Hypr => (0..s.targets.len()).for_each(|i| s.request(i, qh)),
@@ -1023,6 +1054,7 @@ fn main() {
                 warm = true;
                 s0 = Some(procstat::sample(comp_pid));
                 for t in app.targets.iter_mut() {
+                    t.st.damage_frac_sum = 0.0;
                     t.st.lat_ms.clear();
                     t.st.age_ms.clear();
                     t.st.frames = 0;
@@ -1054,7 +1086,7 @@ fn main() {
         let b = t.bufs.first();
         tot_frames += t.st.frames;
         println!(
-            "[{i}] {:<22} ws {:>3}  buf {:>9} {:?}  frames {:>5} ({:>5.1} fps)  fails {:>3}  latency p50 {:>6.2} ms p95 {:>6.2} ms  age p50 {:>6.2} ms",
+            "[{i}] {:<22} ws {:>3}  buf {:>9} {:?}  frames {:>5} ({:>5.1} fps)  fails {:>3}  latency p50 {:>6.2} ms p95 {:>6.2} ms  age p50 {:>6.2} ms  damage {:>3.0}%",
             t.c.class,
             t.c.workspace,
             b.map(|b| format!("{}x{}", b.w, b.h)).unwrap_or("-".into()),
@@ -1065,6 +1097,7 @@ fn main() {
             pct(&mut t.st.lat_ms, 0.5),
             pct(&mut t.st.lat_ms, 0.95),
             pct(&mut t.st.age_ms, 0.5),
+            if t.st.frames > 0 { t.st.damage_frac_sum / t.st.frames as f64 * 100.0 } else { 0.0 },
         );
     }
     if let Some(s0) = s0 {
