@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Stub curl for tests/bump_wsx_test.sh. The releases API answers with $STUB_API (a file;
+# STUB_API_FAIL=1 fails it). commits/v<version> answers with a commit sha derived from the version
+# (sha1 of "commit-<version>"; of "moved-<version>" for STUB_MOVED=<version>), fails for
+# STUB_SHA_FAIL=<version> and answers with junk for STUB_SHA_JUNK=<version>. The release.yml runs
+# lookup reports one successful run for the commit asked about, none for STUB_UNTESTED=<version>'s
+# commit, and fails with STUB_RUNS_FAIL=1.
+url=''
+for a in "$@"; do [[ $a == https://* ]] && url=$a; done
+sha() { printf '%s-%s' "$1" "$2" | sha1sum | cut -d' ' -f1; }
+case $url in
+  https://api.github.com/repos/*/releases\?*) [[ -z ${STUB_API_FAIL:-} ]] || exit 22; cat "$STUB_API" ;;
+  https://api.github.com/repos/*/commits/v*)
+    v=${url##*/commits/v}
+    [[ $v != "${STUB_SHA_FAIL:-}" ]] || exit 22
+    if [[ $v == "${STUB_SHA_JUNK:-}" ]]; then echo '{"message": "Not Found"}'
+    elif [[ $v == "${STUB_MOVED:-}" ]]; then sha moved "$v"
+    else sha commit "$v"; fi ;;
+  https://api.github.com/repos/*/actions/workflows/release.yml/runs\?*)
+    [[ -z ${STUB_RUNS_FAIL:-} ]] || exit 22
+    s=${url#*head_sha=}; s=${s%%&*}
+    if [[ -n ${STUB_UNTESTED:-} && $s == "$(sha commit "$STUB_UNTESTED")" ]]; then
+      echo '{"total_count": 0, "workflow_runs": []}'
+    else
+      jq -n --arg s "$s" '{total_count: 1, workflow_runs: [{head_sha: $s, conclusion: "success"}]}'
+    fi ;;
+  *) echo "curl stub: unexpected url $url" >&2; exit 99 ;;
+esac

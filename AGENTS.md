@@ -63,13 +63,15 @@ tests/fixtures/update-stubs/  stub sudo/skopeo for fh-update-available's behavio
 tests/hypr_autostart.lua   same stub idea for hl.exec_cmd: prints each command as load- or hyprland.start-time (check.sh)
 tests/migrate_test.sh      HOST-side test of tools/migrate-home.sh on a fabricated home (make test-migrate)
 tests/bump_tether_test.sh  HOST-side test of tools/bump-tether.sh with stub curl/dnf/engine (tests/fixtures/bump-tether-stubs; make test-tools)
+tests/bump_wsx_test.sh     HOST-side test of tools/bump-wsx.sh with a stub curl (tests/fixtures/bump-wsx-stubs; make test-tools)
 tools/migrate-home.sh      copies the author's old home onto a target drive (see "Migrating a home")
 tools/bump-base.sh         re-pins the Containerfile FROM digests (weekly CI run commits the result; `make bump-base` locally)
 tools/bump-tether.sh       re-pins tether to the newest release that installs on the image's Fedora (weekly CI; `make bump-tether`)
+tools/bump-wsx.sh          re-pins wsx to workspacex's newest release (weekly CI; `make bump-wsx`)
 tools/gen-plymouth-logo.py regenerates the HYPEDORA logo.png from the upstream wordmark (see "Boot splash")
 tools/gen-screensaver-logo.py  regenerates logo.txt (half-block ASCII) reusing gen-plymouth-logo.py's glyph code (see "Screensaver")
 vm.sh / make vm            QEMU smoke test (see Debugging)
-.github/workflows/build.yml  test-migrate + test-tools (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases + tether and commits)
+.github/workflows/build.yml  test-migrate + test-tools (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases, tether + wsx and commits)
 ```
 
 Three layers, keep them separate:
@@ -90,6 +92,7 @@ make vm         # boot the image in QEMU; FRESH=1 make vm reinstalls the disk (n
 make push       # manual push to ghcr (normally CI does this)
 make bump-base  # re-pin the FROM digests to today's base-main/fedora (CI does this weekly and commits it)
 make bump-tether  # re-pin tether to its newest release that installs on F44 (CI does this weekly too)
+make bump-wsx     # re-pin wsx to workspacex's newest release (CI does this weekly too)
 ```
 
 To try a change on the machine itself without waiting for CI (~5 min cached, ~15 min cold):
@@ -114,7 +117,7 @@ Commits: conventional (`feat:`, `fix:`, `build:`, `ci:`, `docs:`, `test:`). Push
 triggers CI; the machine picks it up with `fh-update` (= `bootc upgrade` + flatpak update).
 Fedora release bump = change the `FROM` tag (`TAG` is derived from it everywhere) and run
 `make bump-base` so the digest matches. **`git pull` before pushing**: the weekly CI run commits a
-`build: re-pin base images and tether to current versions` to `main` on your behalf.
+`build: re-pin base images, tether and wsx to current versions` to `main` on your behalf.
 
 ## Conventions
 
@@ -317,7 +320,8 @@ self-check failed on the missing binary). A COPY's content is part of the layer 
 engine, so a `build/` change re-runs `dnf`. For the cache to hit, the bases must not move under
 us: `base-main:44` is rebuilt daily, so both `FROM`s are **pinned by digest**. The weekly/dispatch
 run (`FRESH=true`) re-pins them to the current digests (`tools/bump-base.sh`) and tether to its newest
-usable release (`tools/bump-tether.sh`, see "Package sourcing"), builds without
+usable release (`tools/bump-tether.sh`) and wsx to its newest release (`tools/bump-wsx.sh`; both in
+"Package sourcing"), builds without
 `--cache-from`, and — only after check + publish succeed — commits the new pins to `main` as
 `github-actions[bot]` (a `GITHUB_TOKEN` push does not re-trigger the workflow). So base/package
 updates arrive weekly; a push in between builds on last week's base by design.
@@ -437,8 +441,18 @@ Sources, all pinned in `build/repos/*.repo` with `includepkgs`:
 - `scottames/ghostty` — ghostty (the COPR Ghostty's own install docs point to; gtk4-layer-shell comes from Fedora)
 - `pkgs.tailscale.com` (Tailscale's own stable repo, not a COPR) — tailscale; `tailscaled.service` is enabled, log in with `sudo tailscale up`
 Rust binaries not packaged anywhere (`wsx`, `waybar-docker`) are built in the `rust-build` stage of the
-Containerfile (`registry.fedoraproject.org/fedora:44` + cargo; rustc 1.98 there, wsx needs ≥1.85). wsx is
-pinned by `ARG WSX_REF` (a commit of github.com/bakedbean/workspacex) — bump it to update wsx; waybar-docker
+Containerfile (`registry.fedoraproject.org/fedora:44` + cargo; rustc 1.98 there, wsx needs ≥1.88). wsx is
+pinned to a release of github.com/bakedbean/workspacex: `ARG WSX_VERSION` (the tag minus `v`) and `ARG WSX_REF`
+(the commit it pointed at), pinned rather than tracking main so the layer cache keys on it and each image holds
+a known wsx. The weekly CI run moves both with `tools/bump-wsx.sh` (`make bump-wsx`) to the newest
+non-draft, non-prerelease `v<numeric>` release (of the newest 100) that has its `x86_64-unknown-linux-gnu`
+tarball attached, provided the commit its tag resolves to has a successful run of workspacex's `release.yml`
+(which tests before it builds) — the tarball alone would not prove that, since a tag can be moved after its
+assets were published. Never backwards; a moved tag (the current one included) or any API failure leaves the
+pin and CI only warns. The clone also fails if the tag no longer points at `WSX_REF`, but only when that layer
+is rebuilt: the weekly build is uncached, a cached push build does not revalidate it. Nothing
+probes the build beforehand: a release that doesn't compile with Fedora's rustc fails that week's build
+(nothing published, base refresh lost too) — pin it back by hand and re-run. waybar-docker
 is `cargo install`ed by version. Cargo registry and target dirs are `--mount=type=cache`d, so a rebuild
 after a bump is incremental (~2 min cold). The stage does not ship; only the two binaries are copied.
 `ngrok` (no RPM or COPR) comes from the `ngrok-fetch` stage: the `.deb` from ngrok's apt repo, pinned by

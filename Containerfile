@@ -3,13 +3,19 @@
 # an unpinned base would miss the cache on nearly every push. The tag stays for `TAG`.
 
 # --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker).
-# Only the final stage ships; this one is dropped. Bump WSX_REF to update wsx.
+# Only the final stage ships; this one is dropped. wsx is pinned to a release of workspacex:
+# WSX_VERSION is its tag (minus the v), WSX_REF the commit that tag pointed at when pinned, and
+# the clone fails if the tag has since moved (checked whenever this layer is rebuilt; the weekly
+# build is uncached). tools/bump-wsx.sh (weekly CI, `make bump-wsx`)
+# moves both to the newest release.
 FROM registry.fedoraproject.org/fedora:44@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7 AS rust-build
-ARG WSX_REF=2044830ee4fea6cc1e0d7df75d7a6f24dfef89c2
+ARG WSX_VERSION=0.2.0
+ARG WSX_REF=835a7d7419fc361a508a3da880b2eb8a312ba814
 RUN dnf install -y cargo rust gcc git && dnf clean all && rustc --version
-# wsx needs rust >= 1.85 (edition 2024); rusqlite "bundled" compiles SQLite with gcc.
+# wsx needs rust >= 1.88 (its rust-version); rusqlite "bundled" compiles SQLite with gcc.
 RUN git clone https://github.com/bakedbean/workspacex /src/wsx \
-    && git -C /src/wsx checkout "$WSX_REF"
+    && git -C /src/wsx checkout "$WSX_REF" \
+    && test "$(git -C /src/wsx rev-parse "v$WSX_VERSION^{commit}")" = "$WSX_REF"
 WORKDIR /src/wsx
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/src/wsx/target \
