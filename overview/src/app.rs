@@ -12,9 +12,9 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::GlobalListContents;
 use wayland_client::protocol::{
-    wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor, wl_keyboard,
-    wl_keyboard::WlKeyboard, wl_output, wl_output::WlOutput, wl_pointer, wl_pointer::WlPointer,
-    wl_registry::WlRegistry, wl_seat, wl_seat::WlSeat, wl_surface::WlSurface,
+    wl_buffer::WlBuffer, wl_callback::WlCallback, wl_compositor::WlCompositor, wl_keyboard, wl_keyboard::WlKeyboard,
+    wl_output, wl_output::WlOutput, wl_pointer, wl_pointer::WlPointer, wl_registry::WlRegistry, wl_seat,
+    wl_seat::WlSeat, wl_surface::WlSurface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, Proxy, QueueHandle, WEnum};
 use wayland_protocols::ext::foreign_toplevel_list::v1::client::{
@@ -42,9 +42,7 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
     zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 };
-use wayland_protocols::wp::viewporter::client::{
-    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
-};
+use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::ZwlrLayerShellV1,
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
@@ -309,11 +307,7 @@ impl App {
     }
 
     pub fn set_real_rects(&mut self, visible: &[(String, String, Option<String>)]) {
-        let reals: Vec<Option<Rect>> = self
-            .wins
-            .iter()
-            .map(|w| self.real_rect(&w.info, visible))
-            .collect();
+        let reals: Vec<Option<Rect>> = self.wins.iter().map(|w| self.real_rect(&w.info, visible)).collect();
         for (w, r) in self.wins.iter_mut().zip(reals) {
             w.real = r;
         }
@@ -706,7 +700,15 @@ impl App {
 // ---------------------------------------------------------------- dispatch
 
 impl Dispatch<WlRegistry, GlobalListContents> for App {
-    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 delegate_noop!(App: WlCompositor);
@@ -725,7 +727,14 @@ delegate_noop!(App: ignore ZwpLinuxDmabufV1);
 delegate_noop!(App: ignore WlBuffer);
 
 impl Dispatch<ZwpLinuxBufferParamsV1, ()> for App {
-    fn event(s: &mut Self, _: &ZwpLinuxBufferParamsV1, e: zwp_linux_buffer_params_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ZwpLinuxBufferParamsV1,
+        e: zwp_linux_buffer_params_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let zwp_linux_buffer_params_v1::Event::Failed = e {
             // create_immed: the compositor rejected a buffer. The capture using it
             // fails too and is retried; nothing else to do here.
@@ -745,7 +754,14 @@ impl Dispatch<WlOutput, usize> for App {
 }
 
 impl Dispatch<ZwlrLayerSurfaceV1, usize> for App {
-    fn event(s: &mut Self, ls: &ZwlrLayerSurfaceV1, e: zwlr_layer_surface_v1::Event, oi: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        ls: &ZwlrLayerSurfaceV1,
+        e: zwlr_layer_surface_v1::Event,
+        oi: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match e {
             zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
                 ls.ack_configure(serial);
@@ -772,7 +788,14 @@ impl Dispatch<ZwlrLayerSurfaceV1, usize> for App {
 }
 
 impl Dispatch<WpFractionalScaleV1, usize> for App {
-    fn event(s: &mut Self, _: &WpFractionalScaleV1, e: wp_fractional_scale_v1::Event, oi: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &WpFractionalScaleV1,
+        e: wp_fractional_scale_v1::Event,
+        oi: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let wp_fractional_scale_v1::Event::PreferredScale { scale } = e {
             let v = scale as f64 / 120.0;
             if v > 0.0 && (s.outs[*oi].scale - v).abs() > 1e-6 {
@@ -785,7 +808,14 @@ impl Dispatch<WpFractionalScaleV1, usize> for App {
 }
 
 impl Dispatch<WlCallback, usize> for App {
-    fn event(s: &mut Self, _: &WlCallback, _: wayland_client::protocol::wl_callback::Event, oi: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &WlCallback,
+        _: wayland_client::protocol::wl_callback::Event,
+        oi: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let Some(o) = s.outs.get_mut(*oi) {
             o.cb_pending = false;
         }
@@ -794,7 +824,10 @@ impl Dispatch<WlCallback, usize> for App {
 
 impl Dispatch<WlSeat, ()> for App {
     fn event(s: &mut Self, seat: &WlSeat, e: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = e {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(c),
+        } = e
+        {
             if c.contains(wl_seat::Capability::Keyboard) {
                 seat.get_keyboard(qh, ());
             }
@@ -811,7 +844,12 @@ impl Dispatch<WlSeat, ()> for App {
 impl Dispatch<WlPointer, ()> for App {
     fn event(s: &mut Self, _: &WlPointer, e: wl_pointer::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match e {
-            wl_pointer::Event::Enter { serial, surface, surface_x, surface_y } => {
+            wl_pointer::Event::Enter {
+                serial,
+                surface,
+                surface_x,
+                surface_y,
+            } => {
                 if let Some(d) = &s.cursor_dev {
                     d.set_shape(serial, wp_cursor_shape_device_v1::Shape::Default);
                 }
@@ -819,7 +857,9 @@ impl Dispatch<WlPointer, ()> for App {
                     s.motion(oi, surface_x, surface_y);
                 }
             }
-            wl_pointer::Event::Motion { surface_x, surface_y, .. } => {
+            wl_pointer::Event::Motion {
+                surface_x, surface_y, ..
+            } => {
                 if let Some((oi, _, _)) = s.pointer {
                     s.motion(oi, surface_x, surface_y);
                 }
@@ -832,9 +872,11 @@ impl Dispatch<WlPointer, ()> for App {
                     }
                 }
             }
-            wl_pointer::Event::Button { button, state: WEnum::Value(wl_pointer::ButtonState::Pressed), .. } => {
-                s.button(button)
-            }
+            wl_pointer::Event::Button {
+                button,
+                state: WEnum::Value(wl_pointer::ButtonState::Pressed),
+                ..
+            } => s.button(button),
             _ => {}
         }
     }
@@ -843,7 +885,11 @@ impl Dispatch<WlPointer, ()> for App {
 impl Dispatch<WlKeyboard, ()> for App {
     fn event(s: &mut Self, _: &WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
         match e {
-            wl_keyboard::Event::Key { key, state: WEnum::Value(wl_keyboard::KeyState::Pressed), .. } => s.key(key),
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                ..
+            } => s.key(key),
             // xkb's Shift is the first modifier bit in every standard keymap
             wl_keyboard::Event::Modifiers { mods_depressed, .. } => s.shift = mods_depressed & 1 != 0,
             _ => {}
@@ -852,9 +898,19 @@ impl Dispatch<WlKeyboard, ()> for App {
 }
 
 impl Dispatch<ExtForeignToplevelListV1, ()> for App {
-    fn event(s: &mut Self, _: &ExtForeignToplevelListV1, e: ext_foreign_toplevel_list_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtForeignToplevelListV1,
+        e: ext_foreign_toplevel_list_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } = e {
-            s.tops.push(ExtTop { handle: toplevel, identifier: String::new() });
+            s.tops.push(ExtTop {
+                handle: toplevel,
+                identifier: String::new(),
+            });
         }
     }
     wayland_client::event_created_child!(App, ExtForeignToplevelListV1, [
@@ -863,7 +919,14 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for App {
 }
 
 impl Dispatch<ExtForeignToplevelHandleV1, ()> for App {
-    fn event(s: &mut Self, h: &ExtForeignToplevelHandleV1, e: ext_foreign_toplevel_handle_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        h: &ExtForeignToplevelHandleV1,
+        e: ext_foreign_toplevel_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         match e {
             ext_foreign_toplevel_handle_v1::Event::Identifier { identifier } => {
                 if let Some(t) = s.tops.iter_mut().find(|t| &t.handle == h) {

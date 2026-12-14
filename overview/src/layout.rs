@@ -178,10 +178,7 @@ pub fn layout(w: f64, h: f64, sections: &[SectionIn], p: &Params) -> Vec<Section
     let avail_w = (w - 2.0 * p.margin).max(50.0);
     let avail_h = (h - 2.0 * p.margin).max(50.0);
     let fits = |th: f64| {
-        let placed: Vec<Placed> = sections
-            .iter()
-            .map(|s| place_section(s, th, avail_w, p))
-            .collect();
+        let placed: Vec<Placed> = sections.iter().map(|s| place_section(s, th, avail_w, p)).collect();
         let (_, total) = flow(&placed, avail_w, p);
         total <= avail_h
     };
@@ -199,16 +196,12 @@ pub fn layout(w: f64, h: f64, sections: &[SectionIn], p: &Params) -> Vec<Section
         }
     }
     let th = lo.floor();
-    let placed: Vec<Placed> = sections
-        .iter()
-        .map(|s| place_section(s, th, avail_w, p))
-        .collect();
+    let placed: Vec<Placed> = sections.iter().map(|s| place_section(s, th, avail_w, p)).collect();
     let (lines, total) = flow(&placed, avail_w, p);
     let mut out = vec![None; sections.len()];
     let mut y = ((h - total) / 2.0).max(p.margin.min(h / 4.0));
     for line in &lines {
-        let lw: f64 = line.iter().map(|&i| placed[i].w).sum::<f64>()
-            + (line.len() - 1) as f64 * p.section_gap;
+        let lw: f64 = line.iter().map(|&i| placed[i].w).sum::<f64>() + (line.len() - 1) as f64 * p.section_gap;
         let lh = line.iter().map(|&i| placed[i].h).fold(0.0, f64::max);
         let mut x = (w - lw) / 2.0;
         for &i in line {
@@ -220,11 +213,7 @@ pub fn layout(w: f64, h: f64, sections: &[SectionIn], p: &Params) -> Vec<Section
                 .zip(&sections[i].aspects)
                 .map(|(s, &a)| {
                     // fit the real aspect inside the (clamped) slot
-                    let (tw, tht) = if a > s.w / s.h {
-                        (s.w, s.w / a)
-                    } else {
-                        (s.h * a, s.h)
-                    };
+                    let (tw, tht) = if a > s.w / s.h { (s.w, s.w / a) } else { (s.h * a, s.h) };
                     Rect::new(
                         (px + s.x + (s.w - tw) / 2.0).round(),
                         (py + s.y + (s.h - tht) / 2.0).round(),
@@ -337,8 +326,7 @@ mod tests {
     fn many_windows_in_one_workspace_wrap() {
         let p = Params::default();
         let out = layout(1600.0, 1000.0, &[sec(&[1.6; 12])], &p);
-        let ys: std::collections::BTreeSet<i64> =
-            out[0].tiles.iter().map(|t| t.y as i64).collect();
+        let ys: std::collections::BTreeSet<i64> = out[0].tiles.iter().map(|t| t.y as i64).collect();
         assert!(ys.len() >= 2, "wrapped into rows: {ys:?}");
     }
 
@@ -354,7 +342,13 @@ mod tests {
     #[test]
     fn neighbours() {
         let r = |x, y| Rect::new(x, y, 10.0, 10.0);
-        let rects = [r(0.0, 0.0), r(100.0, 0.0), r(0.0, 100.0), r(100.0, 100.0), r(200.0, 5.0)];
+        let rects = [
+            r(0.0, 0.0),
+            r(100.0, 0.0),
+            r(0.0, 100.0),
+            r(100.0, 100.0),
+            r(200.0, 5.0),
+        ];
         assert_eq!(neighbour(&rects, 0, 1.0, 0.0), Some(1));
         assert_eq!(neighbour(&rects, 1, 1.0, 0.0), Some(4));
         assert_eq!(neighbour(&rects, 0, 0.0, 1.0), Some(2));

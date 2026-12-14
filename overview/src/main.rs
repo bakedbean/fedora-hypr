@@ -128,7 +128,11 @@ fn socket_path() -> PathBuf {
         .unwrap_or_else(std::env::temp_dir);
     // one overview per Hyprland instance
     let sig = std::env::var("HYPRLAND_INSTANCE_SIGNATURE").unwrap_or_default();
-    let sig: String = sig.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(64).collect();
+    let sig: String = sig
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '_')
+        .take(64)
+        .collect();
     dir.join(format!("fedora-hypr-overview-{sig}.sock"))
 }
 
@@ -296,8 +300,12 @@ fn main() {
     // both only deliver events (seat capabilities, toplevels): nothing to call
     let _ = (&seat, &ext_list);
     // output names and the ext toplevels' identifiers
-    queue.roundtrip(&mut app).unwrap_or_else(|e| die(&format!("roundtrip: {e}")));
-    queue.roundtrip(&mut app).unwrap_or_else(|e| die(&format!("roundtrip: {e}")));
+    queue
+        .roundtrip(&mut app)
+        .unwrap_or_else(|e| die(&format!("roundtrip: {e}")));
+    queue
+        .roundtrip(&mut app)
+        .unwrap_or_else(|e| die(&format!("roundtrip: {e}")));
 
     app.st = match state_thread.join() {
         Ok(Ok(s)) => s,
@@ -443,7 +451,12 @@ fn main() {
             .map(|t| t.saturating_duration_since(now))
             .unwrap_or(Duration::from_millis(250));
         // while animating, frame callbacks (on the wayland fd) pace us
-        let wait = if animating { wake.min(Duration::from_millis(8)) } else { wake }.min(Duration::from_millis(250));
+        let wait = if animating {
+            wake.min(Duration::from_millis(8))
+        } else {
+            wake
+        }
+        .min(Duration::from_millis(250));
         let fd = guard.connection_fd();
         let fences = app.fence_fds();
         let mut fds = vec![

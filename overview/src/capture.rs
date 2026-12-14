@@ -101,7 +101,10 @@ impl App {
                 // Hyprland never renders a window outside every monitor (a
                 // scrolling layout parks windows there), so neither capture
                 // protocol ever completes for it: show the placeholder
-                self.log(format!("window {:#x} lies off its monitor: no preview", self.wins[wi].info.addr));
+                self.log(format!(
+                    "window {:#x} lies off its monitor: no preview",
+                    self.wins[wi].info.addr
+                ));
                 continue;
             }
             // exact: Hyprland's ext identifier is the client's stableId
@@ -129,7 +132,13 @@ impl App {
 
     fn capture_at(&self, wi: usize, now: Instant) -> Option<Instant> {
         let w = &self.wins[wi];
-        capture_at(w, w.session.is_some(), self.sel == Some(wi), self.phase == Phase::Closing, now)
+        capture_at(
+            w,
+            w.session.is_some(),
+            self.sel == Some(wi),
+            self.phase == Phase::Closing,
+            now,
+        )
     }
 
     /// The next time a capture becomes due (None: nothing will by the clock alone).
@@ -216,16 +225,51 @@ impl App {
         let planes: Vec<egl::PlaneDesc> = bo
             .planes
             .iter()
-            .map(|p| egl::PlaneDesc { fd: p.fd.as_raw_fd(), offset: p.offset, stride: p.stride })
+            .map(|p| egl::PlaneDesc {
+                fd: p.fd.as_raw_fd(),
+                offset: p.offset,
+                stride: p.stride,
+            })
             .collect();
-        let (img, tex) = self.egl.as_ref().ok_or("no EGL")?.import(w, h, fourcc, bo.modifier, &planes)?;
-        let params = self.dmabuf.as_ref().ok_or("no linux_dmabuf")?.create_params(&self.qh, ());
+        let (img, tex) = self
+            .egl
+            .as_ref()
+            .ok_or("no EGL")?
+            .import(w, h, fourcc, bo.modifier, &planes)?;
+        let params = self
+            .dmabuf
+            .as_ref()
+            .ok_or("no linux_dmabuf")?
+            .create_params(&self.qh, ());
         for (pi, p) in bo.planes.iter().enumerate() {
-            params.add(p.fd.as_fd(), pi as u32, p.offset, p.stride, (bo.modifier >> 32) as u32, bo.modifier as u32);
+            params.add(
+                p.fd.as_fd(),
+                pi as u32,
+                p.offset,
+                p.stride,
+                (bo.modifier >> 32) as u32,
+                bo.modifier as u32,
+            );
         }
-        let wl = params.create_immed(w as i32, h as i32, fourcc, zwp_linux_buffer_params_v1::Flags::empty(), &self.qh, ());
+        let wl = params.create_immed(
+            w as i32,
+            h as i32,
+            fourcc,
+            zwp_linux_buffer_params_v1::Flags::empty(),
+            &self.qh,
+            (),
+        );
         params.destroy();
-        Ok(CapBuf { modifier: bo.modifier, _bo: bo, wl, img, tex, w, h, fourcc })
+        Ok(CapBuf {
+            modifier: bo.modifier,
+            _bo: bo,
+            wl,
+            img,
+            tex,
+            w,
+            h,
+            fourcc,
+        })
     }
 
     fn drop_buf(&mut self, wi: usize) {
@@ -287,7 +331,10 @@ impl App {
         let o = &self.outs[w.out?];
         let grow = 1.0 + (HOVER_SCALE).min(2.0 * HOVER_GROW_MAX / w.slot.w.max(w.slot.h).max(1.0));
         let s = o.scale * grow;
-        Some(((w.slot.w * s).round().max(1.0) as i32, (w.slot.h * s).round().max(1.0) as i32))
+        Some((
+            (w.slot.w * s).round().max(1.0) as i32,
+            (w.slot.h * s).round().max(1.0) as i32,
+        ))
     }
 
     fn ready(&mut self, wi: usize) {
@@ -457,7 +504,14 @@ impl App {
 }
 
 impl Dispatch<ExtImageCopyCaptureSessionV1, usize> for App {
-    fn event(s: &mut Self, _: &ExtImageCopyCaptureSessionV1, e: ext_image_copy_capture_session_v1::Event, wi: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtImageCopyCaptureSessionV1,
+        e: ext_image_copy_capture_session_v1::Event,
+        wi: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use ext_image_copy_capture_session_v1::Event as E;
         let w = &mut s.wins[*wi];
         if w.cap_fresh && !matches!(e, E::Done | E::Stopped) {
@@ -489,7 +543,14 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, usize> for App {
 }
 
 impl Dispatch<ExtImageCopyCaptureFrameV1, usize> for App {
-    fn event(s: &mut Self, _: &ExtImageCopyCaptureFrameV1, e: ext_image_copy_capture_frame_v1::Event, wi: &usize, _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtImageCopyCaptureFrameV1,
+        e: ext_image_copy_capture_frame_v1::Event,
+        wi: &usize,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         use ext_image_copy_capture_frame_v1::Event as E;
         let wi = *wi;
         if s.wins[wi].gone {
@@ -578,8 +639,14 @@ mod tests {
         let mut w = win();
         w.last_req = Some(now);
         assert_eq!(capture_at(&w, true, true, false, now), Some(now));
-        assert_eq!(capture_at(&w, true, false, false, Instant::now()), Some(now + IDLE_CAPTURE));
+        assert_eq!(
+            capture_at(&w, true, false, false, Instant::now()),
+            Some(now + IDLE_CAPTURE)
+        );
         w.retry_at = Some(now + Duration::from_secs(1));
-        assert_eq!(capture_at(&w, true, true, false, now), Some(now + Duration::from_secs(1)));
+        assert_eq!(
+            capture_at(&w, true, true, false, now),
+            Some(now + Duration::from_secs(1))
+        );
     }
 }

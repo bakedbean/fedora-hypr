@@ -43,9 +43,7 @@ pub fn build(
             // windows whose workspace hyprctl did not list still get a section
             let mut extra: Vec<hypr::Workspace> = vec![];
             for c in st.windows.iter().filter(|c| c.monitor == m.name) {
-                if st.workspace(&c.workspace).is_none()
-                    && !extra.iter().any(|w| w.name == c.workspace)
-                {
+                if st.workspace(&c.workspace).is_none() && !extra.iter().any(|w| w.name == c.workspace) {
                     extra.push(hypr::Workspace {
                         name: c.workspace.clone(),
                         id: c.workspace.parse().ok(),
@@ -95,10 +93,7 @@ pub fn build(
             for (s, o) in sections.iter_mut().zip(layout::layout(w, h, &ins, p)) {
                 s.out = o;
             }
-            MonScene {
-                monitor: mi,
-                sections,
-            }
+            MonScene { monitor: mi, sections }
         })
         .collect()
 }
@@ -140,16 +135,18 @@ mod tests {
         let c = serde_json::from_str(include_str!("../tests/fixtures/clients.json")).unwrap();
         let st = State::parse(&m, &w, &c);
         let sc = build(&st, &|_| None, &|s| s.len() as f64 * 8.0, &Default::default());
-        let names = |i: usize| -> Vec<&str> {
-            sc[i].sections.iter().map(|s| s.workspace.as_str()).collect()
-        };
+        let names = |i: usize| -> Vec<&str> { sc[i].sections.iter().map(|s| s.workspace.as_str()).collect() };
         assert_eq!(names(0), ["1", "3"]);
         assert_eq!(names(1), ["10", "mail", "special:scratch"]);
         // the shown workspaces are marked
         assert!(sc[0].sections[1].active && !sc[0].sections[0].active);
         assert!(sc[1].sections[0].active && sc[1].sections[2].active);
         // left before right on workspace 3
-        let ws3: Vec<_> = sc[0].sections[1].windows.iter().map(|&i| st.windows[i].title.as_str()).collect();
+        let ws3: Vec<_> = sc[0].sections[1]
+            .windows
+            .iter()
+            .map(|&i| st.windows[i].title.as_str())
+            .collect();
         assert_eq!(ws3, ["left", "right"]);
     }
 }

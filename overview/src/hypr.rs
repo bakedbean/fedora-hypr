@@ -198,10 +198,7 @@ fn dispatch(lua: String, legacy: [String; 2]) {
         .map(|o| o.status.success() && !String::from_utf8_lossy(&o.stdout).contains("rror"))
         .unwrap_or(false);
     if !ok {
-        let _ = Command::new("hyprctl")
-            .arg("dispatch")
-            .args(legacy)
-            .output();
+        let _ = Command::new("hyprctl").arg("dispatch").args(legacy).output();
     }
 }
 

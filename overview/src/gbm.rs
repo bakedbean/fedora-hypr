@@ -18,8 +18,7 @@ pub const MOD_INVALID: u64 = 0x00ff_ffff_ffff_ffff;
 type CreateDevice = unsafe extern "C" fn(i32) -> *mut c_void;
 type DeviceDestroy = unsafe extern "C" fn(*mut c_void);
 type BoCreate = unsafe extern "C" fn(*mut c_void, u32, u32, u32, u32) -> *mut c_void;
-type BoCreateMods2 =
-    unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u64, u32, u32) -> *mut c_void;
+type BoCreateMods2 = unsafe extern "C" fn(*mut c_void, u32, u32, u32, *const u64, u32, u32) -> *mut c_void;
 type BoGetI32 = unsafe extern "C" fn(*mut c_void) -> i32;
 type BoGetU64 = unsafe extern "C" fn(*mut c_void) -> u64;
 type BoPlaneI32 = unsafe extern "C" fn(*mut c_void, i32) -> i32;
@@ -116,35 +115,17 @@ impl Gbm {
 
     /// Allocate a buffer object. `mods` empty = implicit modifier (driver's choice,
     /// or linear with `linear`).
-    pub fn alloc(
-        &self,
-        w: u32,
-        h: u32,
-        fourcc: u32,
-        mods: &[u64],
-        linear: bool,
-    ) -> Result<Bo, String> {
+    pub fn alloc(&self, w: u32, h: u32, fourcc: u32, mods: &[u64], linear: bool) -> Result<Bo, String> {
         let g = &self.0;
         unsafe {
             let ptr = if !mods.is_empty() {
-                (g.bo_create_mods2)(
-                    g.dev,
-                    w,
-                    h,
-                    fourcc,
-                    mods.as_ptr(),
-                    mods.len() as u32,
-                    USE_RENDERING,
-                )
+                (g.bo_create_mods2)(g.dev, w, h, fourcc, mods.as_ptr(), mods.len() as u32, USE_RENDERING)
             } else {
                 let flags = USE_RENDERING | if linear { USE_LINEAR } else { 0 };
                 (g.bo_create)(g.dev, w, h, fourcc, flags)
             };
             if ptr.is_null() {
-                return Err(format!(
-                    "gbm_bo_create {w}x{h} {} failed",
-                    fourcc_str(fourcc)
-                ));
+                return Err(format!("gbm_bo_create {w}x{h} {} failed", fourcc_str(fourcc)));
             }
             // from here on, Bo's Drop destroys ptr on every return path
             let mut bo = Bo {

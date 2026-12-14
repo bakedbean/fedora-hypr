@@ -59,7 +59,11 @@ impl App {
         }
         let bmp = self.font.as_ref()?.render(s, ppx, pmax);
         let tex = self.egl.as_ref()?.alpha_texture(bmp.w as i32, bmp.h as i32, &bmp.data);
-        let t = TextTex { tex, w: bmp.w as i32, h: bmp.h as i32 };
+        let t = TextTex {
+            tex,
+            w: bmp.w as i32,
+            h: bmp.h as i32,
+        };
         self.text_cache.insert(key, t);
         Some(t)
     }
@@ -136,7 +140,11 @@ impl App {
         let o = &mut self.outs[oi];
         o.surface.as_ref().unwrap().frame(&qh, oi);
         o.cb_pending = true;
-        let damage = if o.full { None } else { Some(std::mem::take(&mut o.damage)) };
+        let damage = if o.full {
+            None
+        } else {
+            Some(std::mem::take(&mut o.damage))
+        };
         let egl = self.egl.as_ref().unwrap();
         if !egl.swap(o.surf.as_ref().unwrap(), damage.as_deref()) {
             self.exit = Some("eglSwapBuffers failed".into());
@@ -190,7 +198,11 @@ impl App {
             let sel = self.sel == Some(wi);
             let title = if sel {
                 let t = self.wins[wi].info.title.clone();
-                let t = if t.is_empty() { self.wins[wi].info.class.clone() } else { t };
+                let t = if t.is_empty() {
+                    self.wins[wi].info.class.clone()
+                } else {
+                    t
+                };
                 self.text(&t, TITLE_PX, scale, (r.w - 40.0).max(20.0))
             } else {
                 None
@@ -212,13 +224,12 @@ impl App {
             texts.push((title, class, ptitle));
         }
         let cross = self.text("×", 17.0, scale, 40.0);
-        let empty = if self.wins.iter().all(|w| w.gone)
-            && self.outs[oi].mon.is_some_and(|m| self.st.monitors[m].focused)
-        {
-            self.text("No open windows", LABEL_PX, scale, 400.0)
-        } else {
-            None
-        };
+        let empty =
+            if self.wins.iter().all(|w| w.gone) && self.outs[oi].mon.is_some_and(|m| self.st.monitors[m].focused) {
+                self.text("No open windows", LABEL_PX, scale, 400.0)
+            } else {
+                None
+            };
 
         let egl = self.egl.as_ref().unwrap();
         let o = &self.outs[oi];
@@ -228,16 +239,35 @@ impl App {
         let pa = p as f32;
         for (rect, label, active, t) in &sections {
             let fill = rgba(fg, if *active { 0.10 } else { 0.05 });
-            egl.draw(surf, ph(rect), Fill::Solid(fill), (PANEL_RADIUS * scale) as f32, pa, 0.0);
+            egl.draw(
+                surf,
+                ph(rect),
+                Fill::Solid(fill),
+                (PANEL_RADIUS * scale) as f32,
+                pa,
+                0.0,
+            );
             if let Some(t) = t {
                 let c = if *active { rgba(accent, 1.0) } else { rgba(fg, 0.75) };
                 let y = label.y * scale + (label.h * scale - t.h as f64) / 2.0;
-                egl.draw(surf, ((label.x * scale) as f32, y as f32, t.w as f32, t.h as f32), Fill::Mask(t.tex, c), 0.0, pa, 0.0);
+                egl.draw(
+                    surf,
+                    ((label.x * scale) as f32, y as f32, t.w as f32, t.h as f32),
+                    Fill::Mask(t.tex, c),
+                    0.0,
+                    pa,
+                    0.0,
+                );
             }
         }
         if let Some(t) = empty {
             let (w, h) = (o.size.0 as f64 * scale, o.size.1 as f64 * scale);
-            let r = (((w - t.w as f64) / 2.0) as f32, ((h - t.h as f64) / 2.0) as f32, t.w as f32, t.h as f32);
+            let r = (
+                ((w - t.w as f64) / 2.0) as f32,
+                ((h - t.h as f64) / 2.0) as f32,
+                t.w as f32,
+                t.h as f32,
+            );
             egl.draw(surf, r, Fill::Mask(t.tex, rgba(fg, 0.8)), 0.0, pa, 0.0);
         }
         let radius = (TILE_RADIUS * scale) as f32;
@@ -249,7 +279,14 @@ impl App {
             if sel {
                 let h = (w.hover.value(now) * p) as f32;
                 let ring = Rect::new(r.x - 4.0, r.y - 4.0, r.w + 8.0, r.h + 8.0);
-                egl.draw(surf, ph(&ring), Fill::Solid(rgba(accent, 1.0)), radius + 4.0 * sc, a * h, 3.0 * sc);
+                egl.draw(
+                    surf,
+                    ph(&ring),
+                    Fill::Solid(rgba(accent, 1.0)),
+                    radius + 4.0 * sc,
+                    a * h,
+                    3.0 * sc,
+                );
             }
             match w.tile.as_ref().filter(|t| t.has_content) {
                 Some(t) => egl.draw(surf, ph(&r), Fill::Tex(t.tex[t.front]), radius, a, 0.0),
@@ -262,11 +299,25 @@ impl App {
                     let (cx, cy) = r.center();
                     let (cx, mut y) = ((cx * scale) as f32, (cy * scale) as f32 - total / 2.0);
                     if let Some(c) = c {
-                        egl.draw(surf, (cx - c.w as f32 / 2.0, y, c.w as f32, c.h as f32), Fill::Mask(c.tex, rgba(fg, 0.85)), 0.0, a, 0.0);
+                        egl.draw(
+                            surf,
+                            (cx - c.w as f32 / 2.0, y, c.w as f32, c.h as f32),
+                            Fill::Mask(c.tex, rgba(fg, 0.85)),
+                            0.0,
+                            a,
+                            0.0,
+                        );
                         y += c.h as f32 + gap;
                     }
                     if let Some(t) = t {
-                        egl.draw(surf, (cx - t.w as f32 / 2.0, y, t.w as f32, t.h as f32), Fill::Mask(t.tex, rgba(fg, 0.55)), 0.0, a, 0.0);
+                        egl.draw(
+                            surf,
+                            (cx - t.w as f32 / 2.0, y, t.w as f32, t.h as f32),
+                            Fill::Mask(t.tex, rgba(fg, 0.55)),
+                            0.0,
+                            a,
+                            0.0,
+                        );
                     }
                 }
             }
@@ -275,8 +326,20 @@ impl App {
             }
             if let Some(t) = texts[k].0 {
                 let (tw, th) = (t.w as f64 / scale, t.h as f64 / scale);
-                let pill = Rect::new(r.x + (r.w - tw - 20.0) / 2.0, r.y + r.h - th - 10.0 - 10.0, tw + 20.0, th + 10.0);
-                egl.draw(surf, ph(&pill), Fill::Solid([0.0, 0.0, 0.0, 0.7]), (pill.h / 2.0 * scale) as f32, a, 0.0);
+                let pill = Rect::new(
+                    r.x + (r.w - tw - 20.0) / 2.0,
+                    r.y + r.h - th - 10.0 - 10.0,
+                    tw + 20.0,
+                    th + 10.0,
+                );
+                egl.draw(
+                    surf,
+                    ph(&pill),
+                    Fill::Solid([0.0, 0.0, 0.0, 0.7]),
+                    (pill.h / 2.0 * scale) as f32,
+                    a,
+                    0.0,
+                );
                 let tr = Rect::new(pill.x + 10.0, pill.y + 5.0, tw, th);
                 egl.draw(surf, ph(&tr), Fill::Mask(t.tex, rgba(fg, 1.0)), 0.0, a, 0.0);
             }
@@ -288,7 +351,12 @@ impl App {
                     let b = Rect::new(cx - rad, cy - rad, 2.0 * rad, 2.0 * rad);
                     egl.draw(surf, ph(&b), Fill::Solid(c), (rad * scale) as f32, a, 0.0);
                     if let Some(t) = cross {
-                        let xr = ((cx * scale) as f32 - t.w as f32 / 2.0, (cy * scale) as f32 - t.h as f32 / 2.0, t.w as f32, t.h as f32);
+                        let xr = (
+                            (cx * scale) as f32 - t.w as f32 / 2.0,
+                            (cy * scale) as f32 - t.h as f32 / 2.0,
+                            t.w as f32,
+                            t.h as f32,
+                        );
                         let xc = if over { rgba(bg, 1.0) } else { rgba(fg, 1.0) };
                         egl.draw(surf, xr, Fill::Mask(t.tex, xc), 0.0, a, 0.0);
                     }

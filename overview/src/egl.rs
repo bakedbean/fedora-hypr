@@ -289,9 +289,7 @@ impl Egl {
         let lg = Library::new("libGLESv2.so.2").map_err(|e| e.to_string())?;
         let lw = Library::new("libwayland-egl.so.1").map_err(|e| e.to_string())?;
         type GetProc = unsafe extern "C" fn(*const c_char) -> Ptr;
-        let gpa: GetProc = *le
-            .get::<GetProc>(b"eglGetProcAddress\0")
-            .map_err(|e| e.to_string())?;
+        let gpa: GetProc = *le.get::<GetProc>(b"eglGetProcAddress\0").map_err(|e| e.to_string())?;
         let get = |n: &CStr| -> Ptr {
             for l in [&le, &lg, &lw] {
                 if let Ok(s) = l.get::<Ptr>(n.to_bytes_with_nul()) {
@@ -309,8 +307,7 @@ impl Egl {
         let qds = get(c"eglQueryDeviceStringEXT");
         let query_display_attrib = (!qda.is_null()).then(|| std::mem::transmute::<Ptr, QueryAttrib>(qda));
         let query_device_string = (!qds.is_null()).then(|| std::mem::transmute::<Ptr, QueryString>(qds));
-        let dpy =
-            (f.eglGetPlatformDisplayEXT)(EGL_PLATFORM_WAYLAND_KHR, wl_display, std::ptr::null());
+        let dpy = (f.eglGetPlatformDisplayEXT)(EGL_PLATFORM_WAYLAND_KHR, wl_display, std::ptr::null());
         if dpy.is_null() {
             return Err("eglGetPlatformDisplay failed".into());
         }
@@ -424,10 +421,7 @@ impl Egl {
             if ok == 0 {
                 let mut log = vec![0 as c_char; 2048];
                 (f.glGetShaderInfoLog)(s, 2048, std::ptr::null_mut(), log.as_mut_ptr());
-                return Err(format!(
-                    "shader: {}",
-                    CStr::from_ptr(log.as_ptr()).to_string_lossy()
-                ));
+                return Err(format!("shader: {}", CStr::from_ptr(log.as_ptr()).to_string_lossy()));
             }
             Ok(s)
         };
@@ -772,7 +766,13 @@ impl Egl {
             (f.glUniform1f)(p.alpha, alpha.min(1.0));
             (f.glUniform1f)(p.border, border);
             // pos.y = 0 is the rect's top row = the texture's first row
-            (f.glUniform4f)(p.rect, 2.0 * x / sw - 1.0, 1.0 - 2.0 * y / sh, 2.0 * w / sw, -2.0 * h / sh);
+            (f.glUniform4f)(
+                p.rect,
+                2.0 * x / sw - 1.0,
+                1.0 - 2.0 * y / sh,
+                2.0 * w / sw,
+                -2.0 * h / sh,
+            );
             (f.glDrawArrays)(GL_TRIANGLE_STRIP, 0, 4);
         }
     }
@@ -787,10 +787,7 @@ impl Egl {
                 None => (self.f.eglSwapBuffers)(self.dpy, s.surf) != 0,
                 Some(d) => {
                     // EGL damage rects have their origin at the bottom left
-                    let r: Vec<i32> = d
-                        .iter()
-                        .flat_map(|&(x, y, w, h)| [x, s.size.1 - y - h, w, h])
-                        .collect();
+                    let r: Vec<i32> = d.iter().flat_map(|&(x, y, w, h)| [x, s.size.1 - y - h, w, h]).collect();
                     (self.f.eglSwapBuffersWithDamageKHR)(self.dpy, s.surf, r.as_ptr(), d.len() as i32) != 0
                 }
             }

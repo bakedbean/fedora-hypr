@@ -59,9 +59,7 @@ impl Font {
             chars.push('…');
         }
         let lm = self.f.horizontal_line_metrics(px);
-        let (ascent, descent) = lm
-            .map(|m| (m.ascent, m.descent))
-            .unwrap_or((px * 0.8, -px * 0.2));
+        let (ascent, descent) = lm.map(|m| (m.ascent, m.descent)).unwrap_or((px * 0.8, -px * 0.2));
         let h = (ascent - descent).ceil().max(1.0) as usize;
         let w = (chars.iter().map(|&c| self.advance(c, px)).sum::<f32>().ceil() as usize).max(1);
         let mut data = vec![0u8; w * h];
