@@ -4,6 +4,10 @@
 -- MODS is the sorted, upper-cased modifier list; KIND is "exec" with the shell
 -- command as ARG, or the hl.dsp path of any other dispatcher ("function" for a
 -- Lua function). Used by tests/binds_test.sh.
+-- With FH_DUMP_GESTURES=1 it prints the touchpad gestures instead:
+--   FINGERS<TAB>DIRECTION<TAB>ACTION
+-- where ACTION is a built-in action's name, or "exec:<cmd>" for each command
+-- a function action runs through hl.exec_cmd (the function is called once).
 local function proxy(path)
   return setmetatable({ path = path }, {
     __index = function(self, key)
@@ -48,7 +52,38 @@ local function emit(keys, dispatcher, opts)
   return noop
 end
 
-hl = setmetatable({ dsp = proxy("hl.dsp"), bind = emit, get_config = function() end }, {
+local dump_gestures = os.getenv("FH_DUMP_GESTURES") == "1"
+local executed
+
+local function gesture(spec)
+  if not dump_gestures then
+    return
+  end
+  local action = tostring(spec.action)
+  if type(spec.action) == "function" then
+    executed = {}
+    spec.action()
+    action = "exec:" .. table.concat(executed, ";")
+    executed = nil
+  end
+  print(table.concat({ tostring(spec.fingers), tostring(spec.direction), action }, "\t"))
+end
+
+local function exec_cmd(cmd)
+  if executed then
+    table.insert(executed, cmd)
+  end
+end
+
+hl = setmetatable({
+  dsp = proxy("hl.dsp"),
+  bind = dump_gestures and function()
+    return noop
+  end or emit,
+  gesture = gesture,
+  exec_cmd = exec_cmd,
+  get_config = function() end,
+}, {
   __index = function()
     return noop
   end,

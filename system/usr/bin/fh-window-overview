@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Every open window on every workspace in one picker; choosing one focuses it,
+# switching to its workspace (Hyprland's response to a foreign-toplevel activate).
+# Bound to a three-finger swipe up and SUPER + CTRL + UP (default/hypr/input.lua,
+# default/hypr/bindings/utilities.lua).
+exec fh-launch-walker -m windows "$@"
