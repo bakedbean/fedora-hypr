@@ -141,6 +141,9 @@ struct Opts {
     /// EGL mode, shared pool: hand out buffers only when all are free, so captures
     /// (and the tile flips after them) come in batches of --pool
     rounds: bool,
+    /// EGL mode: commit a frame (1 px of damage) with every capture request, so the
+    /// compositor repaints and serves it even when nothing else on screen changes
+    kick: bool,
     /// EGL mode: commit the overlay at most this often
     commit_fps: Option<f64>,
     /// EGL mode: issue each downscale this many times (a deliberately slow GPU
@@ -179,6 +182,8 @@ fn usage() -> ! {
          --rounds         EGL mode: capture in rounds of --pool windows, a round starting\n\
          \x20                only once the previous one is drawn (fewer compositor repaints)\n\
          --commit-fps N   EGL mode: commit the overlay at most N times per second\n\
+         --kick           EGL mode: commit a frame (1 px damage) with each capture request,\n\
+         \x20                so a capped capture does not wait for an unrelated repaint\n\
          --busy-load N    EGL mode: after each downscale, N draws of GPU work in a separate\n\
          \x20                batch that does not touch the capture buffer (control for --read-load)\n\
          --read-load N    EGL mode: draw each downscale N times (a slow GPU read; with\n\
@@ -214,6 +219,7 @@ fn parse_opts() -> Opts {
         reuse_flush: false,
         full_damage: false,
         rounds: false,
+        kick: false,
         commit_fps: None,
         read_load: 1,
         busy_load: 0,
@@ -291,6 +297,7 @@ fn parse_opts() -> Opts {
             "--one-context" => o.one_context = true,
             "--full-damage" => o.full_damage = true,
             "--rounds" => o.rounds = true,
+            "--kick" => o.kick = true,
             "--busy-load" => {
                 o.busy_load = it
                     .next()
@@ -851,6 +858,16 @@ impl App {
         match self.o.proto {
             Proto::Hypr => self.hypr_request(ti, qh),
             Proto::Ext => self.ext_request(ti, qh),
+        }
+        if self.o.kick {
+            // Hyprland serves a pending capture on the owning monitor's next repaint
+            // and does not schedule one for it: give it one (egl_poll renders it)
+            if let Some(g) = self.gl.as_mut() {
+                g.dirty = true;
+                if let Some(d) = g.damage.as_mut() {
+                    d.push((0, 0, 1, 1));
+                }
+            }
         }
     }
 
