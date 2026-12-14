@@ -19,8 +19,9 @@ check test -x /usr/libexec/hyprpolkitagent
 # magenta.nvim runs every sandboxed command as `strace -f -qq -e trace=file,... -o FILE -- bash -c CMD`
 # and parses the trace; existence is not enough, ptrace has to actually work.
 check bash -c 't=$(mktemp); strace -f -qq -e trace=file,network,process -e signal=none -o "$t" -- bash -c "cat /etc/os-release >/dev/null" && grep -q "openat(" "$t"'
-# pinned to 0.56.x until installed accounts have migrated to Lua (AGENTS.md, "Hyprland config (Lua)")
-check bash -c "rpm -q hyprland | grep -q '^hyprland-0.56'"
+# 0.57+ (Lua-only config) from lionheartp/Hyprland, with the libs every hypr* package links from the same COPR
+check bash -c 'v=$(rpm -q --qf "%{VERSION}" hyprland) && [ "$(printf "0.57\n%s\n" "$v" | sort -V | head -1)" = 0.57 ]'
+check bash -c '! rpm -q --qf "%{NAME} %{VENDOR}\n" hyprland hyprlock hypridle hyprutils hyprlang aquamarine hyprgraphics | grep -v "lionheartp"'
 check rpm -q fprintd
 check command -v chromium-browser
 check command -v swayosd-server
@@ -30,7 +31,7 @@ check rpm -q nerd-fonts-jetbrainsmono nerd-fonts-firacode jetbrains-mono-fonts \
       libva-intel-media-driver xdg-desktop-portal-hyprland xdg-desktop-portal-gtk \
       qt5-qtwayland qt6-qtwayland podman-docker gnome-keyring-pam fprintd-pam iwd
 # No third-party repos left in the runtime image
-check bash -c '! ls /etc/yum.repos.d/ | grep -Eq "^(dtutila|washkinazy|mineiro|agaspar|whelanh|scottames|tailscale)"'
+check bash -c '! ls /etc/yum.repos.d/ | grep -Eq "^(lionheartp|washkinazy|mineiro|agaspar|whelanh|scottames|tailscale)"'
 
 # --- Task 3: session plumbing
 check test -f /etc/greetd/config.toml
