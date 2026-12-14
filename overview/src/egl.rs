@@ -664,6 +664,11 @@ impl Egl {
         }
     }
 
+    /// Delete a texture (text). GL defers it while a queued frame still samples it.
+    pub fn delete_texture(&self, tex: u32) {
+        unsafe { (self.f.glDeleteTextures)(1, &tex) };
+    }
+
     /// Draw the imported texture `src` (src_w x src_h) downscaled into the tile
     /// framebuffer `fbo` (w x h), box-filtered to match the scale.
     #[allow(clippy::too_many_arguments)]

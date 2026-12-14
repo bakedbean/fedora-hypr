@@ -52,7 +52,7 @@ impl App {
     /// Text at `px` (logical) for a surface of `scale`, cut to `max_w` (logical).
     fn text(&mut self, s: &str, px: f32, scale: f64, max_w: f64) -> Option<TextTex> {
         let ppx = px * scale as f32;
-        let pmax = (max_w * scale).max(1.0) as f32;
+        let pmax = (max_w * scale).max(1.0).round() as f32;
         let key = (s.to_string(), ppx.to_bits(), pmax.to_bits());
         if let Some(t) = self.text_cache.get(&key) {
             return Some(*t);
@@ -90,6 +90,16 @@ impl App {
     }
 
     pub fn render_all(&mut self) {
+        // labels are cached per string and width; a long session with many
+        // relayouts must not collect them forever
+        if self.text_cache.len() > 256 {
+            if let Some(e) = &self.egl {
+                for t in self.text_cache.values() {
+                    e.delete_texture(t.tex);
+                }
+            }
+            self.text_cache.clear();
+        }
         let now = Instant::now();
         let animating = self.animating(now);
         for oi in 0..self.outs.len() {
@@ -174,7 +184,9 @@ impl App {
         // name and title (no preview yet, or none possible)
         let mut texts: Vec<(Option<TextTex>, Option<TextTex>, Option<TextTex>)> = vec![];
         for &wi in &order {
-            let r = self.tile_rect(wi, now);
+            // text is cut to the layout slot, not the animated rect: one texture
+            // per string, not one per frame of an animation
+            let r = self.wins[wi].slot;
             let sel = self.sel == Some(wi);
             let title = if sel {
                 let t = self.wins[wi].info.title.clone();
