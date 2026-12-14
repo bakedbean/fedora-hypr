@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Pin the Containerfile's wsx (WSX_VERSION/WSX_REF) to the newest release of
+# github.com/bakedbean/workspacex. The rust-build stage builds wsx from source at WSX_REF, a commit
+# rather than a branch, so the layer cache keys on it and a given image always holds a known wsx;
+# this keeps that pin moving.
+#
+# Releases, not main's HEAD: workspacex tags a release when Cargo.toml's version is bumped, and its
+# release workflow runs the test suite on the tagged commit before attaching binaries. A release
+# counts only once its x86_64 Linux tarball is attached, i.e. that workflow got through tests and
+# build. The tag is resolved to its commit here and WSX_REF records the commit: a tag can be moved,
+# a commit cannot, and the build checks the two still agree (see the Containerfile). Never moves
+# backwards; drafts, prereleases and non-`v<numeric>` tags are ignored.
+#
+# Exit 0 = pin updated or already current; non-zero = could not decide, Containerfile untouched (it
+# is only edited at the very end). The weekly CI run treats non-zero as a warning so wsx can never
+# block the base refresh. `make bump-wsx` runs it locally.
+# Env: GITHUB_TOKEN (optional, API rate limit), CONTAINERFILE (default Containerfile;
+#      tests/bump_wsx_test.sh points it at a copy).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cf=${CONTAINERFILE:-Containerfile}
+repo=bakedbean/workspacex
+die() { echo "bump-wsx: $*" >&2; exit 1; }
+
+current=$(sed -nE 's/^ARG WSX_VERSION=([0-9]+(\.[0-9]+)*)$/\1/p' "$cf")
+grep -qE '^ARG WSX_REF=[0-9a-f]{40}$' "$cf" || die "ARG WSX_REF=<commit> not found in $cf"
+[[ -n $current ]] || die "ARG WSX_VERSION=<numeric> not found in $cf"
+
+auth=()
+[[ -n ${GITHUB_TOKEN:-} ]] && auth=(-H "Authorization: Bearer $GITHUB_TOKEN")
+api() { curl -fsSL --retry 3 --connect-timeout 20 --max-time 60 "${auth[@]}" "$@"; }
+
+# 100 = the API's page maximum; a handful of releases a month, so the newest is always on it
+releases=$(api -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$repo/releases?per_page=100") || die "GitHub API request failed"
+# a separate step, not a process substitution, so a jq failure on unexpected JSON is fatal
+listed=$(jq -r '.[] | select((.draft or .prerelease) | not)
+    | select(.tag_name | test("^v[0-9]+(\\.[0-9]+)*$")) | (.tag_name | ltrimstr("v")) as $v
+    | select(any(.assets[]; .name == "wsx-\($v)-x86_64-unknown-linux-gnu.tar.gz")) | $v' <<<"$releases") \
+  || die "unexpected API response"
+newest=$(sort -V <<<"$listed" | tail -1)
+[[ -n $newest ]] || die "no usable release found"
+if [[ $newest == "$current" || $(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -1) != "$newest" ]]; then
+  echo "bump-wsx: already current ($current)"; exit 0
+fi
+
+# the commit the tag points at (peels annotated tags); the sha media type answers with bare text
+ref=$(api -H 'Accept: application/vnd.github.sha' \
+  "https://api.github.com/repos/$repo/commits/v$newest") || die "could not resolve v$newest"
+[[ $ref =~ ^[0-9a-f]{40}$ ]] || die "v$newest resolved to '$ref', not a commit"
+
+sed -i -E -e "s/^ARG WSX_VERSION=.*/ARG WSX_VERSION=${newest}/" \
+          -e "s/^ARG WSX_REF=.*/ARG WSX_REF=${ref}/" "$cf"
+echo "bump-wsx: $current -> $newest ($ref)"
