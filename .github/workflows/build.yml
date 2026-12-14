@@ -13,7 +13,7 @@ on:
         default: true
 
 permissions:
-  contents: write     # weekly run commits the re-pinned base digests and tether
+  contents: write     # weekly run commits the re-pinned base digests, tether and wsx
   packages: write
 
 # No `concurrency:` on purpose. A group would serialise builds, but GitHub keeps only ONE
@@ -62,7 +62,7 @@ jobs:
           key() { printf '%s-%s' "$(printf '%s' "$1" | tr -c 'A-Za-z0-9._-' '-' | cut -c1-40)" "$(printf '%s' "$1" | sha256sum | cut -c1-12)"; }
           echo "CACHE_TAG=$(key "$GITHUB_REF")" >> "$GITHUB_ENV"
           echo "CACHE_MAIN=$(key refs/heads/main)" >> "$GITHUB_ENV"
-      - name: Host-side tests of tools/ (migrate-home.sh, bump-tether.sh)
+      - name: Host-side tests of tools/ (migrate-home.sh, bump-tether.sh, bump-wsx.sh)
         run: |
           for t in rsync jq perl shellcheck zsh; do command -v "$t" >/dev/null || missing="$missing $t"; done
           if [ -n "${missing:-}" ]; then sudo apt-get update -q && sudo apt-get install -y -q $missing; fi
@@ -89,6 +89,15 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           CONTAINER: docker   # podman on the runner works too; docker is what the build uses
         run: tools/bump-tether.sh || echo "::warning title=tether pin unchanged::tools/bump-tether.sh failed; see the log"
+      # wsx is built from source at a pinned commit; move it to workspacex's newest release
+      # (one whose release workflow tested and built it). Same failure policy as tether: a warning,
+      # never a blocked base refresh. A release that does not compile here fails the Build step
+      # instead, and nothing is published or committed.
+      - name: Re-pin wsx to its newest release
+        if: env.FRESH == 'true'
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: tools/bump-wsx.sh || echo "::warning title=wsx pin unchanged::tools/bump-wsx.sh failed; see the log"
       # Built with BuildKit, not podman: the runner ships podman 4.9.3, whose --cache-to
       # re-commits the whole ~10 GB image after every step — each trivial COPY cost roughly a
       # minute, so most of a 17-minute build was commit and cache-push overhead around ~6
@@ -166,11 +175,11 @@ jobs:
       # digest that did not build. A push by GITHUB_TOKEN does not trigger this workflow again.
       # This `git push` can still lose a race with a human push to main during the build; it
       # then fails loudly and the pins are simply re-derived by the next weekly run.
-      - name: Commit re-pinned base digests and tether
+      - name: Commit re-pinned base digests, tether and wsx
         if: env.FRESH == 'true' && env.PUBLISH == 'true'
         run: |
           git diff --quiet -- Containerfile && { echo "pins unchanged"; exit 0; }
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "build: re-pin base images and tether to current versions" -- Containerfile
+          git commit -m "build: re-pin base images, tether and wsx to current versions" -- Containerfile
           git push
