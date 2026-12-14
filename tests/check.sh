@@ -294,6 +294,12 @@ check rpm -V tether
 for b in tether tetherd tether-gtk tether-dialog tether-native-host; do check command -v "$b"; done
 check rpm -q bluez-obexd
 check test "$(systemctl --global is-enabled tetherd.service 2>/dev/null)" = enabled
+# --global enable starts it in the greeter's (and root's) user manager too, whose tetherd then holds
+# 5134/tcp and makes the login user's fail; the drop-in limits it to regular users
+check bash -c 'systemctl --global cat tetherd.service | grep -qx "ConditionUser=!@system"'
+check bash -c '! setpriv --reuid=greetd --regid=greetd --clear-groups systemd-analyze condition "ConditionUser=!@system" >/dev/null 2>&1'
+check bash -c '! systemd-analyze condition "ConditionUser=!@system" >/dev/null 2>&1'
+check bash -c 'setpriv --reuid=1000 --regid=1000 --clear-groups systemd-analyze condition "ConditionUser=!@system" >/dev/null 2>&1'
 check test "$(systemctl is-enabled tether-btclass@hci0.service 2>/dev/null)" = enabled
 # ANCS needs bluetoothd --experimental; the drop-in's ExecStart must be the last one and exist
 check bash -c 'systemctl cat bluetooth.service | grep "^ExecStart=." | tail -1 | grep -qx "ExecStart=/usr/libexec/bluetooth/bluetoothd --experimental"'
