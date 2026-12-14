@@ -456,6 +456,9 @@ impl App {
         w.gone = true;
         if let Some(f) = w.frame.take() {
             f.destroy();
+            // the compositor drops a destroyed frame's copy; the kernel keeps the
+            // buffer alive under any GPU job still writing it
+            w.buf_state = BufState::Free;
         }
         if let Some(s) = w.session.take() {
             s.destroy();

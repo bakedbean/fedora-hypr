@@ -402,6 +402,38 @@ impl App {
         for wi in flipped {
             self.damage_tile(wi, now);
         }
+        self.reclaim();
+    }
+
+    /// Free the GPU memory of closed windows once nothing uses it any more: the
+    /// capture buffer when our read of it finished, the tile textures when no
+    /// downscale into them is pending and the last frame sampling them is done.
+    fn reclaim(&mut self) {
+        for wi in 0..self.wins.len() {
+            if !self.wins[wi].gone {
+                continue;
+            }
+            if self.wins[wi].buf.is_some() && matches!(self.wins[wi].buf_state, BufState::Free) {
+                self.drop_buf(wi);
+                self.log(format!("window {:#x}: capture buffer freed", self.wins[wi].info.addr));
+            }
+            let pending = self.flips.iter().any(|f| f.1 == wi);
+            let w = &mut self.wins[wi];
+            let idle = w
+                .tile
+                .as_ref()
+                .is_some_and(|t| t.read_by.iter().flatten().all(|f| fence_done(f)));
+            if idle && !pending {
+                let t = w.tile.take().unwrap();
+                let addr = w.info.addr;
+                self.log(format!("window {addr:#x}: tile textures freed"));
+                if let Some(e) = &self.egl {
+                    for k in 0..TILE_BUFS {
+                        e.delete_tile(t.tex[k], t.fbo[k]);
+                    }
+                }
+            }
+        }
     }
 
     /// The fds the main loop should wake for (GPU work finishing).
