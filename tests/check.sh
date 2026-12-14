@@ -176,6 +176,8 @@ check bash -c 'sed "s|//.*||" /usr/share/fedora-hypr/default/waybar/config.jsonc
 check bash -c 'sed "s|//.*||" /etc/skel/.config/waybar/config.jsonc | jq .'
 check bash -c '! grep -rn "@import \"~" /usr/share/fedora-hypr /etc/skel'
 check test -f /etc/skel/.config/walker/themes/fh-default/style.css
+# fh-window-overview (3-finger swipe up) is walker -m windows: the elephant provider must ship
+check test -f /etc/xdg/elephant/providers/windows.so
 check grep -q "../fedora-hypr/current/theme/swayosd.css" /etc/skel/.config/swayosd/style.css
 check bash -c '! grep -q dbus-update-activation-environment /usr/share/fedora-hypr/default/hypr/autostart.lua'
 check grep -q 'hl.exec_cmd("systemctl --user import-environment' /usr/share/fedora-hypr/default/hypr/autostart.lua
