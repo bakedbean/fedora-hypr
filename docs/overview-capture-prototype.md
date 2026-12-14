@@ -10,8 +10,11 @@ screen (other workspaces, special/scratchpad workspaces, XWayland) at 60 fps per
 refresh between asking for a frame and having it. With dmabuf buffers an 18-window overview costs
 Hyprland roughly a fifth to two fifths of a core and of the GPU while it is open, depending on how
 often tiles update. The overview will have to cap its own update rate, because the compositor reports
-the whole window as changed on every repaint. It will also have to watch GPU memory (see "Design
-constraints").
+the whole window as changed on every repaint. GPU memory, the open risk after the first round, is
+solved by drawing the previews ourselves. A shared pool of 4 capture buffers (42 MB) serves 18
+windows at about 5 fps each. Presenting the captures directly takes 260–390 MB. The pool costs
+Hyprland about the same, as long as the overview caps its own commits to 10–20 per second (see
+"Client-side downscale (EGL)").
 
 Measured on 2026-12-14 on the Framework 12 (Intel Raptor Lake-P UHD, i915), eDP-1 1920×1200 at
 scale 1.5, 60 Hz, inside the author's live session, Hyprland 0.57.2 (lionheartp). Not yet run on the
@@ -49,7 +52,9 @@ more busy % when the GPU runs at a lower clock, which is why the GPU figures bel
 Stack: `wayland-client` 0.31, `wayland-protocols` (staging) for the ext protocols,
 `wayland-protocols-wlr` for layer-shell, and `wayland-scanner` for `hyprland-toplevel-export-v1.xml`
 (vendored from hyprland-protocols). libgbm is `dlopen`ed (the host has `libgbm.so.1` but no gbm-devel)
-to allocate dmabufs. About 1,500 lines.
+to allocate dmabufs. `--render egl` (below) adds a dlopen'd EGL/GLES2/wayland-egl binding and switches
+`wayland-backend` to the system libwayland (also dlopen'd), so EGL can share the connection. About
+3,400 lines.
 
 ## Which protocols worked
 
@@ -182,10 +187,12 @@ above were re-measured where they depended on them:
    the mapping is exact. Matching by title would break on duplicates and on title changes. The
    prototype only falls back to class + title, labelled, for a window without a stableId.
 3. **The hyprland export handle is a truncated address** (`uint` = low 32 bits), as its XML says.
-4. **GPU memory, not time, is the real scaling problem.** One full-resolution capture buffer is
-   1914×1155×4 = 8.8 MB, and zero-copy display needs 2–3 per window (one presented, one being filled):
-   15 windows ≈ **265–400 MB** of buffer memory, on an iGPU that shares system RAM. Neither protocol
-   can ask the compositor for a smaller image.
+4. **GPU memory, not time, is the real scaling problem** when captures are presented directly. One
+   full-resolution capture buffer of a 1914×1155 window is **10.5 MB** as allocated (Y-tiled CCS pads
+   it beyond the 8.8 MB of 1914×1155×4; the size the kernel reports for the dmabuf), and zero-copy
+   display needs 2–3 per window (one presented, one being filled): 18 windows measured **260 MB**
+   (36 buffers) at a 5 fps cap and **390 MB** (54) uncapped, on an iGPU that shares system RAM. Neither
+   protocol can ask the compositor for a smaller image. The EGL mode below fixes this.
 5. With 0.57, `hyprctl clients -j` gives windows on a special workspace a `workspace` object without an
    `id` (`{"name":"special:proto","type":"special",…}`). The overview must key workspaces on `name`.
 6. The window's preview size from `hyprctl` is logical (875×600 for mpv) while the buffer is physical
@@ -201,32 +208,176 @@ it matters, client-side downscaling with a proper filter fixes it, and that is t
 fixing memory (next section). Only one monitor at one scale was tested. Mixed-scale multi-monitor is
 untested but needs nothing special: each capture reports its own buffer size.
 
+## Client-side downscale (EGL)
+
+The second round (2026-12-14, same machine and session conditions; Mesa 26.2.8, kernel 7.3.6) tested the
+memory fix proposed by the first: don't present capture buffers, draw them yourself. `--render egl`:
+
+- captures go into a **shared pool** of full-size dmabufs (`--pool N`, default 4; `--pool 0` = one per
+  window). A pool slot is one gbm buffer object allocated at the largest capture size seen so far. Each
+  capture size gets its own `wl_buffer` and `EGLImage` *view* of the same memory (same planes and
+  strides, smaller width/height), because ext_image_copy_capture requires the buffer to match the
+  source size exactly. One slot therefore serves windows of every size. All views showed correct
+  content, the compressed ones included;
+- on `ready`, the buffer is imported (`EGL_EXT_image_dma_buf_import_modifiers`, cached per view) and
+  drawn downscaled into the window's own tile texture with a box filter (`--filter linear` for a
+  single bilinear tap). The downscale runs in a second, surfaceless GL context. Tiles are
+  triple-buffered and flip only when their downscale's fence signals;
+- the slot goes back to the pool when a sync_file (`EGL_ANDROID_native_fence_sync`) says our GPU read
+  finished (`--reuse fence`, default), or as soon as the read is flushed (`--reuse flush`, see
+  synchronisation below);
+- all tiles are drawn into the overlay's own surface, **one commit per frame**, paced by
+  `wl_surface.frame`, with `eglSwapBuffersWithDamageKHR` damaging only the tiles that changed.
+  `--commit-fps N` caps the commit rate. `--rounds` hands out a shared pool only when all of it is
+  free, so captures come in batches.
+
+Measurements use the same 18-window scene as before (15 animated mpv on hidden workspaces 9 and 11–23,
+glxgears on 9, Slack/Firefox/Alacritty hidden). Baseline this session, overlay up with no capture:
+Hyprland 3.2 % CPU, 0.2 % GPU in both render modes. That is lower than the first session's 9–17 %:
+the hidden mpv windows evidently did not render without a capture this time. Ranges are two
+interleaved runs of 8 s each (6 s measured).
+
+### 1. Modifiers
+
+Hyprland offers XR24/AR24 with `LINEAR`, X-tiled `…01`, Y-tiled `…02`, Gen12 RC CCS `…06`, Gen12 RC CCS
+with clear colour `…08`, and `INVALID` (implicit). Mesa's EGL imports **every one of them for
+sampling**, none external-only. It also lists `…07` (Gen12 MC CCS, external-only), which the compositor
+does not offer. Each offered modifier was forced in turn (`--mod`, which now applies to the ext
+protocol too). All five imported, captured at 60 fps and rendered correctly (checked by screenshot).
+Given the intersection, gbm picks `…08` (3 planes: main, CCS, clear colour). The compressed buffer
+costs no extra memory: for a 1313×900 window, linear and `…08` buffers both measured 6.3 MB (on Gen12
+the CCS lives in the kernel's AUX table, not in the buffer object). So the allocation rule is: the
+compositor's offer ∩ EGL's importable list, minus `INVALID`, and let gbm choose. That was always the
+compressed format here.
+
+### 2. Synchronisation
+
+Measured on every capture of every run:
+
+- **The compositor's write is finished at `ready`.** The dmabuf never had an unsignalled write fence
+  when `ready` arrived (0 in several thousand captures, checked with `poll(POLLIN)` on the dmabuf fd).
+  Even if that were not so, i915 implicit sync would make our read wait for the write.
+- **Our read is visible to the kernel.** Straight after the downscale is flushed, the dmabuf has an
+  unsignalled fence (`poll(POLLOUT)` fails) in 100 % of cases. iris attaches implicit fences to
+  imported buffers.
+- **Hyprland honours it.** With `--reuse flush`, a slot goes back to the pool before our read has
+  finished. At the *next* `ready` on that slot, our earlier read had always finished: 0 of 1,149. Our
+  reads complete about one refresh after `ready` (below), so a compositor that ignored our fence would
+  have overwritten pending reads routinely. So the overlap was genuinely exercised, not avoided by
+  timing. None of the screenshots showed a tile with another window's content.
+
+So on i915 with Hyprland 0.57 **no explicit sync is needed**. A real client can rely on implicit sync
+for both directions, or wait on its own fence before reuse (`--reuse fence`, safe everywhere at some
+throughput cost). The explicit route (`linux-drm-syncobj` on the capture buffer) does not exist in
+ext_image_copy_capture v1 anyway. Not verified on AMD (amdgpu also does implicit sync on shared
+buffers, but this has not been run there).
+
+**One unexplained effect.** While the overlay presents frames, our downscale finishes on the GPU about
+one refresh after it was submitted (p50 16–19 ms, from `ready` to fence signalled). With no overlay
+commits it takes ~1 ms (p50 0.94 ms). It is a GPU-side wait: the CPU cost per downscale is ~0.1 ms,
+and a blocking wait on the fence also took 12–18 ms. It is not our own queue: neither a separate GL
+context nor triple-buffered tiles changed it. Presumably the GPU schedules our work behind the
+compositor's frame (Hyprland asks for a high-priority context), but that was not proven. Its only
+consequence is throughput: with `--reuse fence` a slot turns around in about two refreshes (capture,
+then downscale), so **a pool of N slots caps captures at roughly 25–30 × N per second** (4 → ~105/s,
+8 with `--reuse flush` → 190–235/s).
+
+### 3. Cost
+
+| mode (18 windows) | captures/s | Hyprland CPU | Hyprland GPU | overview client CPU / GPU | capture buffers |
+|---|---|---|---|---|---|
+| subsurface, `--fps 5` | 90 | 12.5–13.9 % | 7.3–7.8 % | 1.0–1.2 % / 0 % | 260 MB (36) |
+| EGL pool 4, `--fps 5`, commits uncapped (37/s) | 90 | 24–25 % | 11.2–11.4 % | 6.0–6.5 % / 3.4 % | 42 MB (4) |
+| EGL pool 4, `--fps 5 --commit-fps 20` | 90 | 17.2 % | 8.1–8.3 % | 4.2–4.3 % / 2.6–2.7 % | 42 MB (4) |
+| EGL pool 4, `--fps 5 --commit-fps 10` | 81–83 | 10.2–10.4 % | 5.6–5.7 % | 2.7–2.8 % / 1.9 % | 42 MB (4) |
+| EGL one per window, `--fps 5 --commit-fps 20` (11 commits/s) | 90 | 10.1–10.2 % | 5.7–5.8 % | 2.3–2.4 % / 2.2 % | 130 MB (18) |
+| subsurface, `--fps 15` | 256–267 | 23–34 % | 15–21 % | 1.8–5.5 % / 0 % | 390 MB (54) |
+| EGL pool 4, `--fps 15 --commit-fps 20` | 105 (pool-bound) | 18.1–20.4 % | 8.5–9.4 % | 5.2–5.3 % / 3.1–3.2 % | 42 MB (4) |
+| EGL pool 8, `--fps 15 --reuse flush --commit-fps 20` | 191–200 | 22.5–22.8 % | 10.6–10.8 % | 7.3–8.0 % / 5.5–5.6 % | 84 MB (8) |
+| subsurface, uncapped | 671–674 | 41.5–44.3 % | 29.7–30.2 % | 5.0 % / 0 % | 390 MB (54) |
+| EGL pool 8, uncapped, `--reuse flush --commit-fps 30` | 221 (pool-bound) | 25.2–25.5 % | 12.6 % | 9.5 % / 6.4 % | 84 MB (8) |
+
+**Hyprland's cost follows the overlay's commits, not the captures, and not the damaged area.** At a
+fixed 90 captures/s with pool 4, Hyprland's CPU went 25 % → 17 % → 10 % as commits went 37 → 20 →
+10 per second. That is about 0.7–0.8 points of CPU and 0.3 points of GPU per commit per second. Partial
+damage alone did little: with only 7 % of the surface damaged per frame instead of 100 %, uncapped
+went from 24.5 % to 20.7–21.9 % CPU. The same experiment also explains the first round's "cost is
+not proportional to captures". A small shared pool makes this worse if left alone: windows take turns
+through 4 buffers, so their tiles change at scattered moments and every change is a commit. With one
+buffer per window, captures requested together also complete together, and the commits batch
+themselves (11/s for 90 captures/s). Capping the commit rate gets the same effect with the small pool.
+`--rounds` (hand out the pool only when all of it is free) did not: the round's fences still signal at
+slightly different times (39 commits/s, 20 % CPU).
+
+**Does one client surface cut Hyprland's recomposite cost? Only with the commit rate under control.**
+Uncapped, the EGL overlay costs Hyprland about twice what desync subsurfaces do for the same captures
+(25 % vs 13 % CPU). At 20 commits/s it costs ~25 % more Hyprland CPU than subsurfaces (17 % vs
+12.5–13.9 %) at similar GPU (8.1–8.3 % vs 7.3–7.8 %). At 10 commits/s it is cheaper (10 % CPU, 5.7 %
+GPU), with tiles slightly under the 5 fps asked for (81–83 captures/s instead of 90). Either way it
+holds 6× less buffer memory. The client pays for
+it: 2–10 % of a core and 2–6 % GPU busy (the subsurface client is near 0 % GPU), and 57–63 MB RSS
+with EGL and Mesa loaded. The import + downscale costs ~0.1 ms CPU per capture, and drawing and
+swapping a frame ~0.35 ms.
+
+### 4. Memory, pool vs per window
+
+| 18 windows (16 × 1914×1155-class + smaller) | buffers | memory |
+|---|---|---|
+| subsurface (zero-copy), `--fps 5` (and one `--fps 15` run) | 36 | 260 MB |
+| subsurface, uncapped, and most `--fps 15` runs | 54 | 390 MB |
+| EGL, one buffer per window (`--pool 0`) | 18 | 130 MB |
+| EGL, shared pool of 8 | 8 | 84 MB |
+| EGL, shared pool of 4 | 4 | **42 MB** |
+
+The pool's slots are sized for the largest window (10.5 MB at 1914×1155), so pool memory is
+N × largest window, independent of the window count. The tiles themselves are small: at most
+18 × 312×188 px × 4 bytes × 3 buffers ≈ 13 MB (less with double buffering). That is GPU memory the
+pool numbers above do not include. The
+pool's limit is throughput, not memory: roughly 25–30 captures/s per slot (see above). For 18 windows
+at 5 fps, 4 slots are enough. At 15 fps, 8–10 are needed (84–105 MB), still a quarter of direct
+presentation.
+
+### 5. Quality
+
+At the 18-window grid (1914×1155 → 312×188 px, 6.1×) the box filter (4×4 bilinear taps per output
+pixel, ≈ 8×8 source pixels) gives visibly cleaner previews than either single-sample path: Slack's
+sidebar labels ("Unreads", "Threads", "Huddles", "Drafts & sent") are legible with it, while the
+compositor's sampling in the subsurface mode, and our own single bilinear tap, break letters apart
+into aliased fragments (screenshots compared at 2×; not committed because they show the author's
+Slack). At 2.3× (four windows) the box filter uses 2×2 taps and text was crisp. Mipmaps were not
+needed: generating them would mean copying every capture into a mipmapped texture first, and a box
+filter matched to the scale does the job in the one draw. The filter costs nothing measurable.
+
 ## Design constraints for the real overview
 
 - **Protocol:** ext_image_copy_capture + dmabuf with a compositor-advertised modifier as primary, mapped
   via `stableId`. hyprland_toplevel_export + dmabuf as fallback. Never shm.
 - **Throttle per tile, and repaint less:** e.g. 5–15 fps for all tiles and full rate for the hovered
-  one. Commit tile updates together, once per frame, since recompositing is a large part of the cost.
-  Capture one frame per window immediately (`ignore_damage` on the hyprland export) so every tile has
-  content on the first frame.
-- **Memory:** for many windows, don't present capture buffers directly. Capture into a small shared pool
-  of full-size dmabufs, import each one as an EGL image and draw it downscaled into the client's own
-  per-tile texture (or one window-sized surface), then reuse the buffer. That cuts buffer memory from
-  ~2–3 × 8.8 MB per window to a fixed handful, adds proper filtering, and enables animations
-  (zoom-from-window) drawn by the client. It is the "dmabuf imported as GPU texture" path. This prototype
-  stopped at compositor-side import (zero-copy subsurfaces), which already proved the capture side. The
-  client-side import (EGL + `EGL_EXT_image_dma_buf_import` + GLES, or wgpu) uses no new Wayland protocol,
-  but it is **untested**. Open questions: whether Mesa can import every modifier the compositor offers
-  for client sampling (if not, allocate a modifier both sides support), and synchronisation, i.e. not
-  sampling a buffer before the compositor has finished writing it after `ready`, or rewriting it while
-  the GPU still reads it.
+  one. Capture one frame per window immediately (`ignore_damage` on the hyprland export) so every tile
+  has content on the first frame.
+- **Draw the previews yourself, into one surface (tested, see "Client-side downscale (EGL)"):**
+  capture into a small shared pool of full-size dmabufs (allocated with the compositor's offer ∩
+  EGL's importable modifiers; a `wl_buffer`/`EGLImage` view per capture size on the same memory),
+  import, box-filter-downscale into a per-tile texture, and reuse the buffer. That fixes memory
+  (42–84 MB instead of 260–390 MB for 18 windows), fixes the aliasing, and enables client-drawn
+  animations (zoom-from-window). Size the pool for throughput, at roughly 25–30 captures/s per slot.
+- **Cap the overview's own commit rate** (10–20/s while browsing, more only while animating) and
+  damage only the tiles that changed. Hyprland's cost follows the overlay's commits: a pooled
+  overview that commits on every tile change costs twice as much as subsurfaces. Capped at 10–20/s,
+  it costs between 25 % more and somewhat less.
+- **Synchronisation:** on i915 + Hyprland 0.57, the capture is complete at `ready`, and implicit sync
+  covers both directions (Hyprland waited for our read every time). Still wait on an EGL fence before
+  reusing a buffer unless the target is known to honour implicit sync: it is free on the CPU and
+  costs only pool throughput. Do the downscale off the presentation path (its own context) and flip a
+  tile only when its fence signals.
 - **Never unkillable:** keep Esc, the layer surface's `closed`, and a hard timeout. The overlay has
   exclusive keyboard focus.
 
 ## Not tested
 
-The Framework 16 (AMD: other modifiers, gbm path is generic); an inactive group tab; a fullscreen window
-on another workspace; multiple monitors or mixed scales; the client-side EGL import described above;
-end-to-end (source to screen) latency;
+The Framework 16 (AMD: other modifiers, gbm path is generic; implicit sync with the EGL pool unverified);
+an inactive group tab; a fullscreen window on another workspace; multiple monitors or mixed scales;
+why our downscale finishes one refresh late while the overlay presents; the EGL mode on the hyprland
+export (only the ext protocol is wired up); end-to-end (source to screen) latency;
 behaviour across a Hyprland version bump (both protocols are stable/staging protocols, not a plugin ABI,
 so a bump should not break them the way it would break hyprexpo).
