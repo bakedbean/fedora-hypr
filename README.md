@@ -112,8 +112,11 @@ and you land on its workspace with it focused, swipe up again (or `Esc`) to clos
 as their icon and title, not live previews. Its config is
 `/usr/share/fedora-hypr/default/hyprshell/{config.toml,styles.css}`; copy either to `~/.config/hyprshell/`
 to change it (tile size, workspaces per row, look) and log in again: hyprshell's own live reload
-of a changed config leaves Esc not closing the overview until the next login.
-If the hyprshell daemon isn't running, `fh-window-overview` falls back to Walker's list of every window.
+of a changed config leaves Esc not closing the overview until the next login. The image's CSS hides
+hyprshell's launcher bar, which is safe only with the image's config (launcher plugins off), so with a
+config of your own and no `styles.css` of your own you get hyprshell's visible launcher back.
+If the hyprshell daemon isn't running (or has crashed), the swipe shows Walker's list of every window
+and restarts the daemon, so the next swipe is the overview again.
 The three-finger left/right workspace swipe in your `input.lua` is unaffected.
 
 **Editor:** Neovim (`nvim`) is the system default for `EDITOR` and `VISUAL`, in login

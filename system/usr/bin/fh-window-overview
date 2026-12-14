@@ -2,10 +2,25 @@
 # Every workspace drawn with its windows (hyprshell's overview, Mission Control style); clicking
 # a window focuses it on its workspace, opening it again closes it. Bound to a three-finger swipe
 # up and SUPER + CTRL + UP (default/hypr/input.lua, default/hypr/bindings/utilities.lua).
-# Without a hyprshell daemon (started by fh-launch-hyprshell from autostart.lua) it opens Walker's
-# window list instead, which does the same as a list. Only then: if the daemon runs but the socket
-# call fails (it restarts its GUI on a config change), falling back too would stack two pickers.
-if pgrep -u "$UID" -f '(^|/)hyprshell run( |$)' >/dev/null; then
+#
+# Needs this session's hyprshell daemon (fh-launch-hyprshell, autostart.lua). Without one it opens
+# Walker's window list, which does the same as a list, and starts the daemon in the background so
+# the next call gets the overview again. A daemon counts only if it runs for this Hyprland instance
+# (its socket lives under $HYPRLAND_INSTANCE_SIGNATURE): one from another session can't answer.
+# If this session's daemon is running but the socket call fails (it restarts its GUI on a config
+# change), there is no fallback: the call may have got through, and two pickers would stack.
+
+daemon_running() {
+  local pid
+  for pid in $(pgrep -u "$UID" -f '(^|/)hyprshell run( |$)'); do
+    tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null |
+      grep -qxF "HYPRLAND_INSTANCE_SIGNATURE=${HYPRLAND_INSTANCE_SIGNATURE-}" && return 0
+  done
+  return 1
+}
+
+if daemon_running; then
   exec hyprshell socat '"OpenOverview"'
 fi
+setsid -f uwsm-app -- fh-launch-hyprshell >/dev/null 2>&1 </dev/null
 exec fh-launch-walker -m windows "$@"

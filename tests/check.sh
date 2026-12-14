@@ -259,9 +259,20 @@ check bash -c '! ldd /usr/bin/hyprshell | grep -q "not found"'
 check bash -c 'HOME=$(mktemp -d) hyprshell config check -c /usr/share/fedora-hypr/default/hyprshell/config.toml'
 # the daemon runs the image's config unless the user has their own
 d=/usr/share/fedora-hypr/default/hyprshell
-check bash -c 'h=$(mktemp -d) && [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = "$(printf "%s\n" $1/config.toml $1/styles.css)" ]' _ $d
-check bash -c 'h=$(mktemp -d) && mkdir -p $h/.config/hyprshell && touch $h/.config/hyprshell/config.toml &&
-  [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = "$(printf "%s\n" $h/.config/hyprshell/config.toml $1/styles.css)" ]' _ $d
+# config and CSS: the image's invisible-launcher CSS only ever pairs with the image's config (its
+# plugins are off); a user config without a user CSS gets hyprshell's own visible look ("-")
+pick='h=$(mktemp -d) && mkdir -p $h/.config/hyprshell && for f in $2; do touch $h/.config/hyprshell/$f; done &&
+  got=$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config | tr "\n" " ")'
+check bash -c "$pick"' && [ "$got" = "$1/config.toml $1/styles.css " ]' _ $d ""
+check bash -c "$pick"' && [ "$got" = "$h/.config/hyprshell/config.toml - " ]' _ $d config.toml
+check bash -c "$pick"' && [ "$got" = "$1/config.toml $h/.config/hyprshell/styles.css " ]' _ $d styles.css
+check bash -c "$pick"' && [ "$got" = "$h/.config/hyprshell/config.toml $h/.config/hyprshell/styles.css " ]' _ $d "config.toml styles.css"
+# ...and that is what reaches hyprshell (stub, tests/fixtures/overview-stubs): no -s for "-"
+ovw='t=$(mktemp -d); cp /tests/fixtures/overview-stubs/* $t/; export PATH=$t:$PATH OVERVIEW_LOG=$t/log'
+check bash -c "$ovw"'; h=$(mktemp -d); mkdir -p $h/.config/hyprshell; touch $h/.config/hyprshell/config.toml;
+  HOME=$h XDG_CONFIG_HOME= STUB_RUN_EXIT=1 fh-launch-hyprshell && [ "$(cat $t/log)" = "hyprshell run -c $h/.config/hyprshell/config.toml" ]'
+check bash -c "$ovw"'; h=$(mktemp -d); HOME=$h XDG_CONFIG_HOME= STUB_RUN_EXIT=1 fh-launch-hyprshell &&
+  [ "$(cat $t/log)" = "hyprshell run -c $1/config.toml -s $1/styles.css" ]' _ $d
 # the launcher bar the overview brings is hidden, not unmapped (it holds the keyboard: Esc), and
 # has no plugins, so typing into the invisible box launches nothing
 check grep -Eq 'opacity: 0\.0*[1-9]' $d/styles.css
@@ -269,11 +280,15 @@ check grep -qxF '[windows.overview.launcher.plugins]' $d/config.toml
 check bash -c '! sed -n "/^\[windows.overview.launcher.plugins\]/,/^\[/p" $1/config.toml | grep -v "^\[" | grep -q "^[a-z]"' _ $d
 # started once at Hyprland start (autostart_cmds: tests/hypr_autostart.lua, above)
 check test "$(grep -cxF "$(printf 'start\tuwsm-app -- fh-launch-hyprshell')" <<<"$autostart_cmds")" = 1
-# fh-window-overview, with stub hyprshell/fh-launch-walker (tests/fixtures/overview-stubs): opens the
-# overview over the socket when a daemon runs, Walker's window list only when none does
-ovw='t=$(mktemp -d); cp /tests/fixtures/overview-stubs/* $t/; export PATH=$t:$PATH OVERVIEW_LOG=$t/log'
-check bash -c "$ovw"'; fh-window-overview && [ "$(cat $t/log)" = "walker -m windows" ]'
-check bash -c "$ovw"'; m=run; $t/hyprshell $m & d=$!; sleep 0.5; fh-window-overview; r=$?; kill $d; [ $r = 0 ] && [ "$(cat $t/log)" = "hyprshell socat \"OpenOverview\"" ]'
+# fh-window-overview, with the stubs: a daemon of this Hyprland instance gets the socket call and
+# nothing else; with none (or only another session's) Walker opens and the daemon is (re)started.
+# The fake daemon's "run" goes through $m so this bash -c's own argv can't satisfy pgrep.
+ovd="$ovw"'; m=run; HYPRLAND_INSTANCE_SIGNATURE=$1 $t/hyprshell $m & d=$!; sleep 0.5; : >$t/log
+  HYPRLAND_INSTANCE_SIGNATURE=this fh-window-overview; r=$?; kill $d; sleep 0.3; got=$(sort $t/log | tr "\n" "|")'
+check bash -c "$ovd"'; [ $r = 0 ] && [ "$got" = "hyprshell socat \"OpenOverview\"|" ]' _ this
+restarted='[ $r = 0 ] && [ "$got" = "uwsm-app -- fh-launch-hyprshell|walker -m windows|" ]'
+check bash -c "$ovd; $restarted" _ other-session
+check bash -c "$ovw"'; HYPRLAND_INSTANCE_SIGNATURE=this fh-window-overview; r=$?; sleep 0.3; got=$(sort $t/log | tr "\n" "|"); '"$restarted"
 # Session env via uwsm's shell preloader (/usr/share/uwsm/env, found through XDG_DATA_DIRS):
 # ~/.local/bin on PATH for Waybar's custom modules, DOCKER_HOST with a real runtime dir.
 # environment.d must NOT carry either: it cannot expand $HOME/${XDG_RUNTIME_DIR}.

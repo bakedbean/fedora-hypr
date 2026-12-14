@@ -445,13 +445,18 @@ RUN, pinned by `ARG HYPRSHELL_VERSION` (~3.5 min cold, `-devel` packages install
 already come with walker/ghostty). It is the visual window overview: `fh-launch-hyprshell` (autostart.lua)
 runs the daemon with `default/hyprshell/config.toml` unless `~/.config/hyprshell/config.toml` exists, and
 `fh-window-overview` (3-finger swipe up, SUPER+CTRL+UP) opens it with `hyprshell socat '"OpenOverview"'` — the
-same call toggles it shut — falling back to `walker -m windows` only when no daemon runs. hyprshell insists on
+same call toggles it shut — falling back to `walker -m windows` (and restarting the daemon in the background:
+nothing supervises it, so this is how a crash heals) only when no daemon of *this* Hyprland instance runs
+(`/proc/<pid>/environ` carries `HYPRLAND_INSTANCE_SIGNATURE`; the socket is per instance, so another session's
+daemon can't answer). A running daemon whose socket call fails gets no fallback: the call may have landed. hyprshell insists on
 owning a key for the overview and registers it itself at runtime over Hyprland's IPC, so it
 does not appear in `binds_test.sh`: the config gives it SUPER+F24, which nothing else uses. The overview
 always brings hyprshell's launcher bar (search box + plugin row) with no option to drop it, and that
 layer is the one holding the keyboard (only the launcher handles Esc). `default/hyprshell/styles.css`
 hides it with `opacity: 0.01` — **not 0**: at 0 GTK never maps the layer surface, the bar is gone but so is
-Esc — and the config's empty `plugins` table turns every plugin off so typing launches nothing.
+Esc — and the config's empty `plugins` table turns every plugin off so typing launches nothing. Those two
+only work as a pair: `fh-launch-hyprshell` uses the image CSS only with the image config, so a user config
+that turns plugins back on never runs under an invisible launcher.
 Also learned live: after hyprshell reloads in place (its listeners on the config/CSS file), the launcher
 layer stops mapping until the daemon restarts, same symptom (no bar, no Esc); test config changes with a
 fresh `fh-launch-hyprshell`, not a reload. **4.10.x needs

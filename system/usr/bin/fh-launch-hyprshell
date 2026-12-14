@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
-# Start the hyprshell daemon (the window overview behind fh-window-overview) with the user's
-# ~/.config/hyprshell/{config.toml,styles.css} where they exist, else the image's defaults. Started
-# once per session from default/hypr/autostart.lua; `--print-config` prints the two paths it picks.
+# Start the hyprshell daemon (the window overview behind fh-window-overview). Started once per
+# session from default/hypr/autostart.lua, and again by fh-window-overview if it has died.
+# Config: ~/.config/hyprshell/config.toml if it exists, else the image's default.
+# CSS: ~/.config/hyprshell/styles.css if it exists; else the image's styles.css, but only together
+# with the image's config. That CSS makes the launcher invisible, which is safe only because the
+# image config turns every launcher plugin off; a user config may turn them back on, and an invisible
+# launcher would then run whatever Enter picks unseen, so it gets hyprshell's own (visible) look.
+# `--print-config` prints the config path and the CSS path ("-" for hyprshell's own).
 : "${FH_PATH:=/usr/share/fedora-hypr}"
 
 user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hyprshell"
-config="$user_dir/config.toml"
-css="$user_dir/styles.css"
-[[ -f $config ]] || config="$FH_PATH/default/hyprshell/config.toml"
-[[ -f $css ]] || css="$FH_PATH/default/hyprshell/styles.css"
+config="$user_dir/config.toml" css="$user_dir/styles.css"
+if [[ ! -f $config ]]; then
+  config="$FH_PATH/default/hyprshell/config.toml"
+  [[ -f $css ]] || css="$FH_PATH/default/hyprshell/styles.css"
+elif [[ ! -f $css ]]; then
+  css=-
+fi
 
 if [[ ${1-} == --print-config ]]; then
   printf '%s\n' "$config" "$css"
   exit 0
 fi
-exec hyprshell run -c "$config" -s "$css" "$@"
+args=(-c "$config")
+[[ $css == - ]] || args+=(-s "$css")
+exec hyprshell run "${args[@]}" "$@"

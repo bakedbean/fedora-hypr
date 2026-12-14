@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stub for check.sh's overview checks: logs instead of starting a unit.
+echo "uwsm-app $*" >>"$OVERVIEW_LOG"
