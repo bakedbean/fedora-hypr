@@ -146,6 +146,9 @@ struct Opts {
     /// EGL mode: issue each downscale this many times (a deliberately slow GPU
     /// read, to test whether the compositor waits for it)
     read_load: u32,
+    /// EGL mode: after each downscale, this many draws of GPU work that does not
+    /// touch the capture buffer (control for --read-load)
+    busy_load: u32,
 }
 
 fn usage() -> ! {
@@ -176,6 +179,8 @@ fn usage() -> ! {
          --rounds         EGL mode: capture in rounds of --pool windows, a round starting\n\
          \x20                only once the previous one is drawn (fewer compositor repaints)\n\
          --commit-fps N   EGL mode: commit the overlay at most N times per second\n\
+         --busy-load N    EGL mode: after each downscale, N draws of GPU work in a separate\n\
+         \x20                batch that does not touch the capture buffer (control for --read-load)\n\
          --read-load N    EGL mode: draw each downscale N times (a slow GPU read; with\n\
          \x20                --reuse flush it tests whether the compositor waits for it)\n\
          --one-context    EGL mode: downscale in the window surface's GL context instead of\n\
@@ -211,6 +216,7 @@ fn parse_opts() -> Opts {
         rounds: false,
         commit_fps: None,
         read_load: 1,
+        busy_load: 0,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -285,6 +291,12 @@ fn parse_opts() -> Opts {
             "--one-context" => o.one_context = true,
             "--full-damage" => o.full_damage = true,
             "--rounds" => o.rounds = true,
+            "--busy-load" => {
+                o.busy_load = it
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| usage())
+            }
             "--read-load" => {
                 o.read_load = it
                     .next()
@@ -512,6 +524,8 @@ struct Gl {
     last_commit: Option<Instant>,
     /// --commit-fps: a held-back frame is due then
     commit_at: Option<Instant>,
+    /// --busy-load target
+    scratch: Option<(u32, u32)>,
     cb_pending: bool,
     taps_logged: bool,
     st: GlStats,
@@ -1132,14 +1146,19 @@ fn poll_state(fd: &OwnedFd, flags: rustix::event::PollFlags) -> Option<bool> {
     Some(r.contains(flags))
 }
 
-/// A sync_file has signalled. An error state counts as signalled (a sync_file
-/// reports a failed fence as signalled with an error), and is counted.
+/// Set when polling a fence failed: whether the GPU work finished is unknown,
+/// so nothing may be reused; the main loop exits.
+static FENCE_ERROR: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A sync_file has signalled (POLLIN; a failed fence also reports POLLIN). A poll
+/// error or hangup proves nothing: report "not done" and stop the run.
 fn fence_done(fd: &OwnedFd, errors: &mut u64) -> bool {
     match poll_state(fd, rustix::event::PollFlags::IN) {
         Some(d) => d,
         None => {
             *errors += 1;
-            true
+            FENCE_ERROR.store(true, std::sync::atomic::Ordering::Relaxed);
+            false
         }
     }
 }
@@ -1197,6 +1216,7 @@ impl App {
                     in_dispatch: false,
                     last_commit: None,
                     commit_at: None,
+                    scratch: None,
                     dirty: true,
                     cb_pending: false,
                     taps_logged: false,
@@ -1514,6 +1534,7 @@ impl App {
         let verbose = self.o.verbose;
         let early_reuse = self.o.reuse_flush;
         let read_load = self.o.read_load;
+        let busy_load = self.o.busy_load;
         let g = self.gl.as_mut().unwrap();
         let t = &mut self.targets[ti];
         let SlotState::Capture(owner, vi) = g.pool[si].state else {
@@ -1615,6 +1636,23 @@ impl App {
             Some(true) => {}
             Some(false) => g.st.read_visible += 1,
             None => g.st.poll_errors += 1,
+        }
+        if busy_load > 0 {
+            // as much GPU time as --read-load, but in a later batch that only samples
+            // our own tile: no fence of it lands on the capture buffer
+            let (stex, sfbo) = match g.scratch {
+                Some(x) => x,
+                None => match g.egl.tile(512, 512) {
+                    Ok(x) => *g.scratch.insert(x),
+                    Err(e) => {
+                        eprintln!("{e}");
+                        self.exit = Some("scratch setup failed");
+                        return;
+                    }
+                },
+            };
+            let _ = stex;
+            g.egl.busy(tl.tex[tl.front], sfbo, 512, 512, busy_load);
         }
         let flip_fd = match fd.try_clone() {
             Ok(f) => f,
@@ -2297,6 +2335,9 @@ fn main() {
     let mut warm = false;
     loop {
         queue.dispatch_pending(&mut app).expect("dispatch");
+        if FENCE_ERROR.load(std::sync::atomic::Ordering::Relaxed) {
+            app.exit = Some("fence poll error");
+        }
         if app.exit.is_some() || Instant::now() >= deadline {
             break;
         }

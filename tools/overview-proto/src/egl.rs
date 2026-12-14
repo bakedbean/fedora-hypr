@@ -630,6 +630,30 @@ impl Egl {
         }
     }
 
+    /// GPU busy-work that never touches a capture buffer: draw texture `src` over
+    /// the framebuffer `fbo` (w x h) `n` times in the copy context, in a batch of
+    /// its own (flushed before and after).
+    pub fn busy(&self, src: u32, fbo: u32, w: i32, h: i32, n: u32) {
+        self.use_ctx(false);
+        unsafe {
+            let f = &self.f;
+            (f.glFlush)();
+            (f.glBindFramebuffer)(GL_FRAMEBUFFER, fbo);
+            (f.glViewport)(0, 0, w, h);
+            (f.glUseProgram)(self.tile.id);
+            (f.glActiveTexture)(GL_TEXTURE0);
+            (f.glBindTexture)(GL_TEXTURE_2D, src);
+            (f.glUniform1i)(self.tile.tex, 0);
+            (f.glUniform1f)(self.tile.flip, 0.0);
+            (f.glUniform4f)(self.tile.rect, -1.0, -1.0, 2.0, 2.0);
+            for _ in 0..n {
+                (f.glDrawArrays)(GL_TRIANGLE_STRIP, 0, 4);
+            }
+            (f.glBindFramebuffer)(GL_FRAMEBUFFER, 0);
+            (f.glFlush)();
+        }
+    }
+
     /// Draw tile texture `tex` at physical pixel rect (x, y, w, h), y down.
     pub fn draw_tile(&self, tex: u32, x: i32, y: i32, w: i32, h: i32) {
         let (sw, sh) = (self.size.0 as f32, self.size.1 as f32);
