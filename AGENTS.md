@@ -462,6 +462,11 @@ Every capture rule comes from the prototype report; don't relax one without re-m
   at most every 40 ms and damages only changed tiles (Hyprland's cost follows our commits). Measured on the
   Framework 12, three windows: Hyprland ~5 % of a core while open.
 
+Focus is dispatched twice on a pick: at once (so Hyprland switches workspace behind the closing
+animation), and again after the overlay surfaces are destroyed and a roundtrip has confirmed it. While
+the overlay holds the keyboard, Hyprland hands focus back on unmap to the window that had it before,
+undoing the first dispatch; `--pick ADDR` (testing) reproduces a click without a mouse.
+
 Safety, because the overlay takes the keyboard exclusively: Esc, a click outside, the toggle, layer `closed`,
 a 120 s idle timeout (`--idle`), and a watchdog thread that exits if the main loop stalls for 4 s. Test runs
 on a live desktop: always `--timeout N`. `-v` logs buffers and per-window capture rates at exit.

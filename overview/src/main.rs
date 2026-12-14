@@ -48,6 +48,7 @@ it. If it is already open, it closes instead (--close: only ever close).
 
 --timeout SECS  exit after SECS whatever happens (for testing)
 --idle SECS     close after SECS without input (default 120)
+--pick ADDR     pick that window once open, as a click would (for testing)
 --dump-layout   print the layout for DIR/{monitors,workspaces,clients}.json
                 (hyprctl -j output) as JSON and exit";
 
@@ -56,6 +57,8 @@ struct Opts {
     timeout: Option<f64>,
     idle: f64,
     verbose: bool,
+    /// --pick: pick this window once open, as a click would (for testing)
+    pick: Option<u64>,
 }
 
 fn die(msg: &str) -> ! {
@@ -69,6 +72,7 @@ fn parse_args() -> Opts {
         timeout: None,
         idle: 120.0,
         verbose: false,
+        pick: None,
     };
     let mut args = std::env::args().skip(1);
     let num = |v: Option<String>, what: &str| -> f64 {
@@ -82,6 +86,13 @@ fn parse_args() -> Opts {
             "--timeout" => o.timeout = Some(num(args.next(), "--timeout")),
             "--idle" => o.idle = num(args.next(), "--idle"),
             "-v" | "--verbose" => o.verbose = true,
+            "--pick" => {
+                o.pick = Some(
+                    args.next()
+                        .and_then(|a| hypr::parse_addr(&a))
+                        .unwrap_or_else(|| die("--pick needs a window address")),
+                )
+            }
             "--dump-layout" => dump_layout(args.next()),
             "-h" | "--help" => {
                 println!("{USAGE}");
@@ -384,6 +395,14 @@ fn main() {
                 break;
             }
         }
+        if let Some(a) = o.pick {
+            if app.phase == Phase::Open && app.open.done(now) {
+                match app.wins.iter().position(|w| w.info.addr == a) {
+                    Some(wi) => app.pick(wi),
+                    None => die("--pick: no such window"),
+                }
+            }
+        }
         app.poll_fences();
         app.request_due();
         app.render_all();
@@ -451,10 +470,22 @@ fn main() {
         if let Some(l) = &o.layer {
             l.destroy();
         }
+        if let Some(s) = &o.surface {
+            s.destroy();
+        }
     }
-    let _ = conn.flush();
+    let _ = queue.roundtrip(&mut app);
     for t in app.threads.drain(..) {
         let _ = t.join();
+    }
+    // Focus the picked window again now that the overlay is gone: while it held
+    // the keyboard, Hyprland gives focus back on unmap to the window that had it
+    // before the overlay, undoing the first focus (that one still switched the
+    // workspace behind the closing animation).
+    if let Some(p) = app.picked {
+        if !app.wins[p].gone {
+            hypr::focus_window(app.wins[p].info.addr);
+        }
     }
     let _ = std::fs::remove_file(&sock_path);
     std::process::exit(if app.exit.is_some() { 1 } else { 0 })
