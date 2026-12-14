@@ -45,6 +45,8 @@ const PLANE_ATTRS: [[i32; 5]; 4] = [
     [0x3278, 0x3279, 0x327A, 0x3447, 0x3448],
     [0x3440, 0x3441, 0x3442, 0x3449, 0x344A],
 ];
+const EGL_DEVICE_EXT: i32 = 0x322C;
+const EGL_DRM_RENDER_NODE_FILE_EXT: i32 = 0x3377;
 const EGL_SYNC_NATIVE_FENCE_ANDROID: u32 = 0x3144;
 const EGL_SYNC_NATIVE_FENCE_FD_ANDROID: i32 = 0x3145;
 const EGL_NO_NATIVE_FENCE_FD_ANDROID: i32 = -1;
@@ -264,6 +266,9 @@ pub struct Egl {
     current: Cell<(Ptr, Ptr)>,
     down: Prog,
     ui: Prog,
+    /// EGL_EXT_device_query, optional: which DRM device EGL renders with
+    query_display_attrib: Option<unsafe extern "C" fn(Ptr, i32, *mut isize) -> u32>,
+    query_device_string: Option<unsafe extern "C" fn(Ptr, i32) -> *const c_char>,
     _libs: [Library; 3],
 }
 
@@ -298,6 +303,12 @@ impl Egl {
             gpa(n.as_ptr())
         };
         let f = Fns::load(&get)?;
+        type QueryAttrib = unsafe extern "C" fn(Ptr, i32, *mut isize) -> u32;
+        type QueryString = unsafe extern "C" fn(Ptr, i32) -> *const c_char;
+        let qda = get(c"eglQueryDisplayAttribEXT");
+        let qds = get(c"eglQueryDeviceStringEXT");
+        let query_display_attrib = (!qda.is_null()).then(|| std::mem::transmute::<Ptr, QueryAttrib>(qda));
+        let query_device_string = (!qds.is_null()).then(|| std::mem::transmute::<Ptr, QueryString>(qds));
         let dpy =
             (f.eglGetPlatformDisplayEXT)(EGL_PLATFORM_WAYLAND_KHR, wl_display, std::ptr::null());
         if dpy.is_null() {
@@ -377,8 +388,28 @@ impl Egl {
             current: Cell::new((ctx, nul)),
             down,
             ui,
+            query_display_attrib,
+            query_device_string,
             _libs: [le, lg, lw],
         })
+    }
+
+    /// The DRM render node EGL renders with (EGL_EXT_device_query), e.g.
+    /// /dev/dri/renderD129: capture buffers must be allocated on the same GPU
+    /// for EGL to import them.
+    pub fn render_node(&self) -> Option<String> {
+        let (qda, qds) = (self.query_display_attrib?, self.query_device_string?);
+        unsafe {
+            let mut dev: isize = 0;
+            if qda(self.dpy, EGL_DEVICE_EXT, &mut dev) == 0 || dev == 0 {
+                return None;
+            }
+            let s = qds(dev as Ptr, EGL_DRM_RENDER_NODE_FILE_EXT);
+            if s.is_null() {
+                return None;
+            }
+            Some(CStr::from_ptr(s).to_string_lossy().into_owned())
+        }
     }
 
     unsafe fn program(f: &Fns, fs: &str, sampler: &str) -> Result<Prog, String> {

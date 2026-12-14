@@ -308,11 +308,18 @@ fn main() {
     if app.font.is_none() {
         eprintln!("fedora-hypr-overview: no font found (fc-match); labels are left out");
     }
-    app.gbm = gbm::Gbm::open("/dev/dri/renderD128")
-        .map_err(|e| eprintln!("fedora-hypr-overview: gbm: {e}; previews stay empty"))
-        .ok();
     let egl = unsafe { egl::Egl::new(conn.backend().display_ptr() as egl::Ptr) };
-    app.egl = Some(egl.unwrap_or_else(|e| die(&format!("EGL: {e}"))));
+    let egl = egl.unwrap_or_else(|e| die(&format!("EGL: {e}")));
+    // capture buffers come from the GPU EGL (and so the compositor) renders with
+    let (node, from) = match egl.render_node() {
+        Some(n) => (n, "EGL"),
+        None => ("/dev/dri/renderD128".into(), "default"),
+    };
+    app.log(format!("render node {node} ({from})"));
+    app.gbm = gbm::Gbm::open(&node)
+        .map_err(|e| eprintln!("fedora-hypr-overview: gbm on {node}: {e}; previews stay empty"))
+        .ok();
+    app.egl = Some(egl);
 
     app.sel = app
         .st

@@ -444,6 +444,8 @@ theme colours from `~/.config/fedora-hypr/current/theme/colors.toml`).
 Every capture rule comes from the prototype report; don't relax one without re-measuring:
 - ext_image_copy_capture of the ext_foreign_toplevel whose identifier is the client's `stableId` (exact), into
   dmabufs whose modifier is in the compositor's offer **and** EGL's sampling list, never INVALID. Never shm.
+  They are allocated (gbm) on the render node EGL reports (EGL_EXT_device_query), so a multi-GPU machine
+  allocates on the GPU that imports them; `renderD128` only if EGL can't say.
 - **One buffer per window at its exact capture size**, not the prototype's shared pool of views: on amdgpu a
   smaller view of a tiled buffer fails to import (`EGL_BAD_ALLOC`). Costs ~10–17 MB of GPU memory per window
   while open (130 MB for 18 windows on the Framework 12); a pool keyed by exact size is the next step if that
