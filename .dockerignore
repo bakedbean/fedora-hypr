@@ -1,0 +1,6 @@
+# podman and BuildKit both read this. overview/ is COPYed into the rust-build stage: never its build output
+overview/target/
+tools/overview-proto/target/
+vm/
+*.raw
+*.qcow2

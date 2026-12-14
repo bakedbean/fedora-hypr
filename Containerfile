@@ -2,7 +2,8 @@
 # CI's registry layer cache keys on the parent image, and base-main:44 rebuilds daily, so
 # an unpinned base would miss the cache on nearly every push. The tag stays for `TAG`.
 
-# --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker).
+# --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker, and this repo's
+# own window overview, overview/).
 # Only the final stage ships; this one is dropped. wsx is pinned to a release of workspacex:
 # WSX_VERSION is its tag (minus the v), WSX_REF the commit that tag pointed at when pinned, and
 # the clone fails if the tag has since moved (checked whenever this layer is rebuilt; the weekly
@@ -22,6 +23,15 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cargo build --release --locked \
     && install -Dm755 target/release/wsx /out/bin/wsx \
     && cargo install waybar-docker --version 0.1.2 --locked --root /out
+# The window overview (fh-window-overview) is a crate in this repo: its own layer after wsx's, so
+# an edit to it rebuilds only this. Its unit tests (layout, parsing) run here, before it ships.
+COPY overview/ /src/overview/
+WORKDIR /src/overview
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/overview/target \
+    cargo test --release --locked \
+    && cargo build --release --locked \
+    && install -Dm755 target/release/fedora-hypr-overview /out/bin/fedora-hypr-overview
 
 # --- Stage 2: ngrok, not packaged for Fedora. Pinned .deb from ngrok's apt repo (the
 # tarball URL is unversioned); a static Go binary, so only /usr/local/bin/ngrok is kept.
@@ -60,6 +70,7 @@ RUN --mount=type=cache,dst=/var/cache/dnf /ctx/10-packages.sh
 # Rust binaries from the build stage (right after packages: config-only rebuilds stay fast)
 COPY --from=rust-build /out/bin/wsx /usr/bin/wsx
 COPY --from=rust-build /out/bin/waybar-docker /usr/bin/waybar-docker
+COPY --from=rust-build /out/bin/fedora-hypr-overview /usr/bin/fedora-hypr-overview
 COPY --from=ngrok-fetch /out/bin/ngrok /usr/bin/ngrok
 
 # tether in its own layer so a version bump does not re-run the package layer

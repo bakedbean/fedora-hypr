@@ -1,0 +1,7 @@
+[
+  {"id": 3, "type": "normal", "name": "3", "monitor": "eDP-1", "monitorID": 0, "windows": 2},
+  {"id": 1, "type": "normal", "name": "1", "monitor": "eDP-1", "monitorID": 0, "windows": 1},
+  {"id": 10, "type": "normal", "name": "10", "monitor": "DP-2", "monitorID": 1, "windows": 1},
+  {"id": -1337, "type": "normal", "name": "mail", "monitor": "DP-2", "monitorID": 1, "windows": 1},
+  {"type": "special", "name": "special:scratch", "monitor": "DP-2", "monitorID": 1, "windows": 1}
+]

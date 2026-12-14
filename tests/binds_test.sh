@@ -58,6 +58,8 @@ gestures=$(HOME=$h FH_PATH=/usr/share/fedora-hypr FH_DUMP_GESTURES=1 lua "$(dirn
   || { echo "FAIL evaluating hyprland.lua for gestures"; fail=1; }
 if grep -qxF $'3\tup\texec:fh-window-overview' <<<"$gestures"; then echo "PASS 3-finger swipe up opens fh-window-overview"
 else echo "FAIL 3-finger swipe up gesture: $gestures"; fail=1; fi
+if grep -qxF $'3\tdown\texec:fh-window-overview --close' <<<"$gestures"; then echo "PASS 3-finger swipe down closes the overview"
+else echo "FAIL 3-finger swipe down gesture: $gestures"; fail=1; fi
 if grep -qxF $'3\thorizontal\tworkspace' <<<"$gestures"; then echo "PASS 3-finger horizontal workspace swipe"
 else echo "FAIL 3-finger horizontal workspace swipe missing"; fail=1; fi
 if grep -qxF $'CTRL SUPER\tUP\tWindow overview (all workspaces)\texec\tfh-window-overview' <<<"$binds"; then echo "PASS SUPER CTRL UP opens fh-window-overview"

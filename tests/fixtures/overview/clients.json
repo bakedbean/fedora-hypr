@@ -1,0 +1,23 @@
+[
+  {"address": "0xa1", "mapped": true, "hidden": false, "at": [10, 36], "size": [1580, 954],
+   "workspace": {"id": 1, "name": "1"}, "monitor": 0, "class": "firefox", "title": "Example Domain",
+   "stableId": "11000001", "focusHistoryID": 2},
+  {"address": "0xa2", "mapped": true, "hidden": false, "at": [10, 36], "size": [785, 954],
+   "workspace": {"id": 3, "name": "3"}, "monitor": 0, "class": "Alacritty", "title": "left",
+   "stableId": "11000002", "focusHistoryID": 0},
+  {"address": "0xa3", "mapped": true, "hidden": false, "at": [805, 36], "size": [785, 954],
+   "workspace": {"id": 3, "name": "3"}, "monitor": 0, "class": "Alacritty", "title": "right",
+   "stableId": "11000003", "focusHistoryID": 1},
+  {"address": "0xa4", "mapped": true, "hidden": false, "at": [1610, 36], "size": [1420, 2514],
+   "workspace": {"id": 10, "name": "10"}, "monitor": 1, "class": "mpv", "title": "video",
+   "stableId": "11000004", "focusHistoryID": 3},
+  {"address": "0xa5", "mapped": true, "hidden": false, "at": [1610, 36], "size": [1420, 2514],
+   "workspace": {"id": -1337, "name": "mail"}, "monitor": 1, "class": "thunderbird", "title": "Inbox",
+   "stableId": "11000005", "focusHistoryID": 4},
+  {"address": "0xa6", "mapped": true, "hidden": false, "at": [1900, 600], "size": [900, 600],
+   "workspace": {"name": "special:scratch", "type": "special"}, "monitor": 1, "class": "scratch-term", "title": "scratch",
+   "stableId": "11000006", "focusHistoryID": 5},
+  {"address": "0xdead", "mapped": false, "hidden": true, "at": [0, 0], "size": [0, 0],
+   "workspace": {"id": -1, "name": ""}, "monitor": -1, "class": "", "title": "",
+   "stableId": "", "focusHistoryID": -1}
+]
