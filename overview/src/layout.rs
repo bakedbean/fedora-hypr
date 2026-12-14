@@ -49,8 +49,10 @@ pub struct Params {
     pub section_gap: f64,
     /// inside a section panel, around its tiles
     pub pad: f64,
-    /// the workspace label above a section's tiles
+    /// the workspace label above a section's tiles, and the space under it
+    /// (room for the selected tile to grow into without covering the label)
     pub label_h: f64,
+    pub label_gap: f64,
     /// slot aspect ratios are clamped to this range (the window is fitted inside)
     pub min_aspect: f64,
     pub max_aspect: f64,
@@ -65,7 +67,8 @@ impl Default for Params {
             gap: 20.0,
             section_gap: 28.0,
             pad: 14.0,
-            label_h: 26.0,
+            label_h: 24.0,
+            label_gap: 14.0,
             min_aspect: 0.5,
             max_aspect: 2.6,
             max_h_share: 0.42,
@@ -125,7 +128,7 @@ fn place_section(s: &SectionIn, h: f64, max_w: f64, p: &Params) -> Placed {
     let content_w = rows.iter().map(|r| r.2).fold(0.0, f64::max).max(s.label_w);
     let pw = (content_w + 2.0 * p.pad).min(max_w);
     let mut slots = vec![Rect::default(); widths.len()];
-    let top = p.pad + p.label_h;
+    let top = p.pad + p.label_h + p.label_gap;
     for (ri, &(a, b, rw)) in rows.iter().enumerate() {
         let mut x = (pw - rw) / 2.0;
         let y = top + ri as f64 * (h + p.gap);
