@@ -16,6 +16,12 @@ systemctl enable tailscaled.service   # `sudo tailscale up` once to log in
 # (bluetoothd resets it on every start; PartOf=bluetooth.service re-runs it).
 systemctl --global enable tetherd.service
 systemctl enable tether-btclass@hci0.service
+# Fedora's grub-boot-success.timer (enabled for every user by base-main) runs grub2-set-bootflag
+# 2 min after login, which fails on bootc's read-only /boot ("Read-only file system") and shows
+# up as a failed user unit. bootc/ostree don't use GRUB's boot_success flag. Removing the
+# /etc symlink here also removes it from existing installs via bootc's /etc 3-way merge;
+# user-preset/05-fedora-hypr.preset keeps a later preset run from enabling it again.
+systemctl --global disable grub-boot-success.timer
 # The iPhone app connects to tetherd's mTLS listener on 5134/tcp (mdns is already open).
 firewall-offline-cmd --zone=public --add-service=tether
 systemctl enable fprintd.service 2>/dev/null || true   # socket/dbus activated on Fedora; harmless

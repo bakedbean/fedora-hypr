@@ -50,6 +50,7 @@ system/                    copied verbatim onto / in the image
   usr/lib/systemd/user/    fh-migrate-hypr-lua.service (one-time .conf → Lua move, before the compositor; static .wants symlink)
   usr/libexec/fedora-hypr/hypr-conf2lua   Python: .conf → Lua converter + verified migration (see "Hyprland config (Lua)")
   usr/lib/systemd/system-preset/05-fedora-hypr.preset   disable sshd + getty@tty1 (survives first-boot preset-all)
+  usr/lib/systemd/user-preset/05-fedora-hypr.preset     disable grub-boot-success.timer (beats 90-default-user's enable)
   usr/lib/systemd/logind.conf.d/10-fedora-hypr.conf   HandlePowerKey=ignore so Hyprland's XF86PowerOff bind opens fh-menu system
   usr/share/plymouth/themes/hypedora/   boot splash (script-module Plymouth theme, HYPEDORA wordmark); selected by etc/plymouth/plymouthd.conf
   usr/lib/bootc/kargs.d/10-fedora-hypr.toml   kernel args "quiet splash" (bootc applies at install, reconciles on upgrade)
@@ -588,6 +589,25 @@ A failed CI build is safe: the machine keeps its last good image.
   (layered 2026-09-21 with `--apply-live`, reset the same evening to unblock an upgrade) took
   magenta.nvim's Linux sandbox down with it. Anything that must stay goes in
   `build/packages/fedora.txt` and ships in the image; layering is only ever a throwaway experiment.
+- **Fedora's `grub-boot-success.timer` fails on every login of a bootc system.** Symptom: a desktop
+  warning about a failed grub boot service ~2 min after login; `systemctl --user status
+  grub-boot-success.service` shows `grub2-set-bootflag: Creating tmpfile failed: Read-only file system`.
+  Cause: `grub2-tools` ships the user timer, base-main enables it for every user
+  (`/etc/systemd/user/timers.target.wants/` symlink, `enable` in `90-default-user.preset`), and
+  `grub2-set-bootflag boot_success` writes the GRUB env under `/boot`, which ostree mounts read-only.
+  The flag only feeds stock Fedora's GRUB menu auto-hide; bootc/ostree never read it, so nothing is lost.
+  Fix: `build/20-services.sh` runs `systemctl --global disable grub-boot-success.timer` and
+  `user-preset/05-fedora-hypr.preset` says `disable`, so a later `systemctl --global preset` can't
+  bring it back (presets: first match by file name wins). An existing install loses it when it boots
+  the deployment from its next `bootc upgrade`, *if* the symlink is still the unmodified one the old
+  image shipped: it is absent from the new image, so the `/etc` 3-way merge deletes it. A locally
+  modified/recreated link survives the merge, and a user's own enablement under
+  `~/.config/systemd/user` is never touched; verified only in the container checks, not yet on a
+  real upgrade. On an older image, clear it by hand with
+  `sudo systemctl --global disable grub-boot-success.timer && systemctl --user stop grub-boot-success.timer`
+  (then `systemctl --user reset-failed`). `systemctl --user disable` is not enough: it only removes links
+  under `~/.config/systemd/user` and leaves the global one in `/etc/systemd/user` alone. Doing it by hand
+  makes the merge see a local deletion, which also matches the new image, so nothing comes back.
 
 - **The PAM-started keyring daemon quits after 120 s unless the session runs `--start`.**
   `pam_gnome_keyring` (greetd) starts `gnome-keyring-daemon --login` and unlocks the login keyring, but it
