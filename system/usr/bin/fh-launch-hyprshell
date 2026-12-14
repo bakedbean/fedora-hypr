@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
 # Start the hyprshell daemon (the window overview behind fh-window-overview) with the user's
-# ~/.config/hyprshell/config.toml if there is one, else the image's default. Started once per
-# session from default/hypr/autostart.lua; `fh-launch-hyprshell --print-config` prints the choice.
+# ~/.config/hyprshell/{config.toml,styles.css} where they exist, else the image's defaults. Started
+# once per session from default/hypr/autostart.lua; `--print-config` prints the two paths it picks.
 : "${FH_PATH:=/usr/share/fedora-hypr}"
 
-config="${XDG_CONFIG_HOME:-$HOME/.config}/hyprshell/config.toml"
+user_dir="${XDG_CONFIG_HOME:-$HOME/.config}/hyprshell"
+config="$user_dir/config.toml"
+css="$user_dir/styles.css"
 [[ -f $config ]] || config="$FH_PATH/default/hyprshell/config.toml"
+[[ -f $css ]] || css="$FH_PATH/default/hyprshell/styles.css"
 
 if [[ ${1-} == --print-config ]]; then
-  echo "$config"
+  printf '%s\n' "$config" "$css"
   exit 0
 fi
-exec hyprshell run -c "$config" "$@"
+exec hyprshell run -c "$config" -s "$css" "$@"

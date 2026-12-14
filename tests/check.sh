@@ -258,9 +258,15 @@ check bash -c 'hyprshell --version | grep -q "^hyprshell 4\."'
 check bash -c '! ldd /usr/bin/hyprshell | grep -q "not found"'
 check bash -c 'HOME=$(mktemp -d) hyprshell config check -c /usr/share/fedora-hypr/default/hyprshell/config.toml'
 # the daemon runs the image's config unless the user has their own
-check bash -c 'h=$(mktemp -d) && [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = /usr/share/fedora-hypr/default/hyprshell/config.toml ]'
+d=/usr/share/fedora-hypr/default/hyprshell
+check bash -c 'h=$(mktemp -d) && [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = "$(printf "%s\n" $1/config.toml $1/styles.css)" ]' _ $d
 check bash -c 'h=$(mktemp -d) && mkdir -p $h/.config/hyprshell && touch $h/.config/hyprshell/config.toml &&
-  [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = $h/.config/hyprshell/config.toml ]'
+  [ "$(HOME=$h XDG_CONFIG_HOME= fh-launch-hyprshell --print-config)" = "$(printf "%s\n" $h/.config/hyprshell/config.toml $1/styles.css)" ]' _ $d
+# the launcher bar the overview brings is hidden, not unmapped (it holds the keyboard: Esc), and
+# has no plugins, so typing into the invisible box launches nothing
+check grep -Eq 'opacity: 0\.0*[1-9]' $d/styles.css
+check grep -qxF '[windows.overview.launcher.plugins]' $d/config.toml
+check bash -c '! sed -n "/^\[windows.overview.launcher.plugins\]/,/^\[/p" $1/config.toml | grep -v "^\[" | grep -q "^[a-z]"' _ $d
 # started once at Hyprland start (autostart_cmds: tests/hypr_autostart.lua, above)
 check test "$(grep -cxF "$(printf 'start\tuwsm-app -- fh-launch-hyprshell')" <<<"$autostart_cmds")" = 1
 # fh-window-overview, with stub hyprshell/fh-launch-walker (tests/fixtures/overview-stubs): opens the

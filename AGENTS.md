@@ -447,7 +447,14 @@ runs the daemon with `default/hyprshell/config.toml` unless `~/.config/hyprshell
 `fh-window-overview` (3-finger swipe up, SUPER+CTRL+UP) opens it with `hyprshell socat '"OpenOverview"'` — the
 same call toggles it shut — falling back to `walker -m windows` only when no daemon runs. hyprshell insists on
 owning a key for the overview and registers it itself at runtime over Hyprland's IPC, so it
-does not appear in `binds_test.sh`: the config gives it SUPER+F24, which nothing else uses. **4.10.x needs
+does not appear in `binds_test.sh`: the config gives it SUPER+F24, which nothing else uses. The overview
+always brings hyprshell's launcher bar (search box + plugin row) with no option to drop it, and that
+layer is the one holding the keyboard (only the launcher handles Esc). `default/hyprshell/styles.css`
+hides it with `opacity: 0.01` — **not 0**: at 0 GTK never maps the layer surface, the bar is gone but so is
+Esc — and the config's empty `plugins` table turns every plugin off so typing launches nothing.
+Also learned live: after hyprshell reloads in place (its listeners on the config/CSS file), the launcher
+layer stops mapping until the daemon restarts, same symptom (no bar, no Esc); test config changes with a
+fresh `fh-launch-hyprshell`, not a reload. **4.10.x needs
 Hyprland ≥ 0.57**: its workspace struct requires the `address`/`type` fields 0.57 added to
 `hyprctl workspaces -j`, and on 0.56 every overview open failed with "loading hyprland data failed" (it only
 warns about the version at start). 4.9.x and older set binds with `hyprctl keyword` and need a Hyprland

@@ -109,9 +109,10 @@ up; it retries every minute until every app is present. Watch it with
 **Window overview:** swipe up with three fingers (or `SUPER + CTRL + UP`) to see every workspace
 drawn with its windows ([hyprshell](https://github.com/h3rmt/hyprshell)'s overview); click a window
 and you land on its workspace with it focused, swipe up again (or `Esc`) to close it. Windows are shown
-as their icon and title, not live previews. Typing searches apps, like a small launcher. Its
-config is `/usr/share/fedora-hypr/default/hyprshell/config.toml`; copy it to
-`~/.config/hyprshell/config.toml` to change it (tile size, workspaces per row) and log in again.
+as their icon and title, not live previews. Its config is
+`/usr/share/fedora-hypr/default/hyprshell/{config.toml,styles.css}`; copy either to `~/.config/hyprshell/`
+to change it (tile size, workspaces per row, look) and log in again: hyprshell's own live reload
+of a changed config leaves Esc not closing the overview until the next login.
 If the hyprshell daemon isn't running, `fh-window-overview` falls back to Walker's list of every window.
 The three-finger left/right workspace swipe in your `input.lua` is unaffected.
 

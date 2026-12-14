@@ -1,0 +1,7 @@
+/* hyprshell CSS for the window overview (fh-launch-hyprshell passes it unless
+   ~/.config/hyprshell/styles.css exists). Hides the launcher bar that comes with the overview:
+   not opacity 0, which leaves its layer surface unmapped, and that surface is what holds the
+   keyboard, so Esc would stop closing the overview. */
+.launcher {
+  opacity: 0.01;
+}

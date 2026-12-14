@@ -16,6 +16,11 @@ key = "F24"
 modifier = "super"
 
 [windows.overview.launcher]
-# The overview has a search box (apps, calc, web search); its result list shows only once you type,
-# so the workspaces stay the point. App launching is still Walker's job (SUPER + SPACE).
+# The overview always comes with hyprshell's launcher (search box + Terminal/Google/Wikipedia row) at
+# the top; it can't be turned off, and it is the window that holds the keyboard (Esc closes the
+# overview through it). default/hyprshell/styles.css makes it invisible, and with no plugins typing
+# does nothing, so nothing unseen can launch. App launching is Walker's job (SUPER + SPACE).
 show_when_empty = false
+
+# empty table = every plugin off (applications, terminal, shell, websearch, calc, path, actions)
+[windows.overview.launcher.plugins]
