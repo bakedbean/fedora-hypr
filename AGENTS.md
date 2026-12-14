@@ -694,3 +694,22 @@ hypridle/hyprlock beyond config discovery; `bootc-fetch-apply-updates.timer` del
 Ideas parked, not started: Niri as a second session (one package + config dir + session file; theme
 engine and menu are compositor-agnostic); LUKS + TPM2 for a primary-OS install (`bootc install to-filesystem`
 after manual `cryptsetup`).
+
+Tried and dropped (2026-12): **hyprshell** (github.com/h3rmt/hyprshell) as a Mission-Control-style window
+overview; trial in PR #20 (closed unmerged, branch `bakedbean/hyprshell-overview-trial` kept for reference).
+4.10.x needs Hyprland ≥ 0.57 (its workspace struct requires the address/type fields 0.57 added to
+`hyprctl workspaces -j`; on 0.56 every open failed with "loading hyprland data failed"); 4.9.x and older use
+`hyprctl keyword` plus a Hyprland plugin, so they can't work with a Lua config; 4.11 (alpha) moves to a new
+TOML config. On 0.57 it ran (`cargo install` in the rust-build stage, ~3.5 min cold; opened and closed from a
+script with `hyprshell socat '"OpenOverview"'`) but only behind a pile of workarounds: the overview always
+brings its launcher bar (search + Terminal/Google/Wikipedia) with no option to drop it, and that layer is the
+only thing handling Esc, so it had to be hidden at opacity 0.01 (at 0 GTK never maps the surface and Esc dies)
+with every plugin disabled, and that CSS only pairs with the image config; it insists on owning a keybind
+(registered at runtime); nothing supervises the daemon, so it needed session-aware detection (the socket is
+per `HYPRLAND_INSTANCE_SIGNATURE`) and restart-on-use; after an in-place config/CSS reload the launcher stops
+mapping and Esc is lost until the daemon restarts. The result — workspaces as small fixed tiles, each window
+an icon + title, no live previews, no animation — was judged not worth it over Walker's list, which stays the
+overview (`fh-window-overview`). The only thing that would close the gap to macOS Mission Control is live
+previews, i.e. a compositor plugin such as hyprexpo (official hyprland-plugins); untested, and it picks a
+workspace rather than a window, and plugins must be built against the exact Hyprland version — fragile with
+the unpinned lionheartp COPR on bootc.
