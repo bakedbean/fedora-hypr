@@ -96,6 +96,7 @@ fns! {
     eglCreatePlatformWindowSurfaceEXT: fn(Ptr, Ptr, Ptr, *const i32) -> Ptr;
     eglMakeCurrent: fn(Ptr, Ptr, Ptr, Ptr) -> u32;
     eglSwapBuffers: fn(Ptr, Ptr) -> u32;
+    eglSwapBuffersWithDamageKHR: fn(Ptr, Ptr, *const i32, i32) -> u32;
     eglSwapInterval: fn(Ptr, i32) -> u32;
     eglGetError: fn() -> i32;
     eglQueryString: fn(Ptr, i32) -> *const c_char;
@@ -202,6 +203,13 @@ pub struct Egl {
     dpy: Ptr,
     surf: Ptr,
     win: Ptr,
+    /// draws the window surface
+    ctx: Ptr,
+    /// surfaceless, shares textures with ctx: imports and downscales. Its own GPU
+    /// queue, so a downscale never waits behind a window-surface frame that
+    /// itself waits for the compositor. Equal to ctx with `one_context`.
+    cctx: Ptr,
+    current: std::cell::Cell<Ptr>,
     pub size: (i32, i32),
     down: Prog,
     tile: Prog,
@@ -222,7 +230,12 @@ impl Egl {
     ///
     /// # Safety
     /// `wl_display` and `wl_surface` must be live libwayland objects.
-    pub unsafe fn new(wl_display: Ptr, wl_surface: Ptr, size: (i32, i32)) -> Result<Self, String> {
+    pub unsafe fn new(
+        wl_display: Ptr,
+        wl_surface: Ptr,
+        size: (i32, i32),
+        one_context: bool,
+    ) -> Result<Self, String> {
         let le = Library::new("libEGL.so.1").map_err(|e| e.to_string())?;
         let lg = Library::new("libGLESv2.so.2").map_err(|e| e.to_string())?;
         let lw = Library::new("libwayland-egl.so.1").map_err(|e| e.to_string())?;
@@ -256,7 +269,8 @@ impl Egl {
         for need in [
             "EGL_EXT_image_dma_buf_import_modifiers",
             "EGL_ANDROID_native_fence_sync",
-            "EGL_KHR_no_config_context",
+            "EGL_KHR_surfaceless_context",
+            "EGL_KHR_swap_buffers_with_damage",
         ] {
             if !exts.contains(need) {
                 return Err(format!("EGL lacks {need}"));
@@ -299,12 +313,31 @@ impl Egl {
         if surf.is_null() {
             return Err(format!("eglCreateWindowSurface: {:#x}", (f.eglGetError)()));
         }
+        let cctx = if one_context {
+            ctx
+        } else {
+            let c = (f.eglCreateContext)(dpy, cfg, ctx, ctx_attrs.as_ptr());
+            if c.is_null() {
+                return Err(format!(
+                    "eglCreateContext (shared): {:#x}",
+                    (f.eglGetError)()
+                ));
+            }
+            c
+        };
+        let nul = std::ptr::null_mut();
+        // vertex state is per context: set it up in both
+        if (f.eglMakeCurrent)(dpy, nul, nul, cctx) == 0 {
+            return Err(format!("eglMakeCurrent: {:#x}", (f.eglGetError)()));
+        }
+        let down = Self::program(&f, FS_DOWN, "src")?;
+        (f.glVertexAttribPointer)(0, 2, GL_FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
+        (f.glEnableVertexAttribArray)(0);
         if (f.eglMakeCurrent)(dpy, surf, surf, ctx) == 0 {
             return Err(format!("eglMakeCurrent: {:#x}", (f.eglGetError)()));
         }
         // we pace with our own wl_surface.frame callbacks; never block in SwapBuffers
         (f.eglSwapInterval)(dpy, 0);
-        let down = Self::program(&f, FS_DOWN, "src")?;
         let tile = Self::program(&f, FS_TILE, "tile")?;
         (f.glVertexAttribPointer)(0, 2, GL_FLOAT, 0, 0, QUAD.as_ptr() as *const c_void);
         (f.glEnableVertexAttribArray)(0);
@@ -313,6 +346,9 @@ impl Egl {
             dpy,
             surf,
             win,
+            ctx,
+            cctx,
+            current: std::cell::Cell::new(ctx),
             size,
             down,
             tile,
@@ -363,6 +399,24 @@ impl Egl {
             foot: u("foot"),
             n: u("n"),
         })
+    }
+
+    /// Make the copy context (false) or the window context (true) current.
+    fn use_ctx(&self, window: bool) {
+        let c = if window { self.ctx } else { self.cctx };
+        if self.current.get() == c {
+            return;
+        }
+        unsafe {
+            let (s, n) = (self.surf, std::ptr::null_mut());
+            let ok = if c == self.ctx {
+                (self.f.eglMakeCurrent)(self.dpy, s, s, c)
+            } else {
+                (self.f.eglMakeCurrent)(self.dpy, n, n, c)
+            };
+            assert!(ok != 0, "eglMakeCurrent failed");
+        }
+        self.current.set(c);
     }
 
     pub fn resize(&mut self, size: (i32, i32)) {
@@ -439,6 +493,7 @@ impl Egl {
             ]);
         }
         a.push(EGL_NONE);
+        self.use_ctx(false);
         unsafe {
             let f = &self.f;
             let img = (f.eglCreateImageKHR)(
@@ -470,6 +525,7 @@ impl Egl {
     }
 
     pub fn release(&self, img: Ptr, tex: u32) {
+        self.use_ctx(false);
         unsafe {
             (self.f.glDeleteTextures)(1, &tex);
             (self.f.eglDestroyImageKHR)(self.dpy, img);
@@ -478,6 +534,7 @@ impl Egl {
 
     /// A w x h RGBA texture with a framebuffer to render into. Returns (tex, fbo).
     pub fn tile(&self, w: i32, h: i32) -> Result<(u32, u32), String> {
+        self.use_ctx(false);
         unsafe {
             let f = &self.f;
             let (mut tex, mut fbo) = (0, 0);
@@ -515,6 +572,7 @@ impl Egl {
     }
 
     pub fn delete_tile(&self, tex: u32, fbo: u32) {
+        self.use_ctx(false);
         unsafe {
             (self.f.glDeleteFramebuffers)(1, &fbo);
             (self.f.glDeleteTextures)(1, &tex);
@@ -535,6 +593,7 @@ impl Egl {
         taps: i32,
         flip: bool,
     ) {
+        self.use_ctx(false);
         unsafe {
             let f = &self.f;
             let p = &self.down;
@@ -556,6 +615,7 @@ impl Egl {
 
     /// Start a frame on the window surface: clear to the (premultiplied) backdrop.
     pub fn begin(&self) {
+        self.use_ctx(true);
         unsafe {
             let f = &self.f;
             (f.glBindFramebuffer)(GL_FRAMEBUFFER, 0);
@@ -587,14 +647,36 @@ impl Egl {
         }
     }
 
-    /// eglSwapBuffers: attaches the new buffer and commits the surface.
-    pub fn swap(&self) -> bool {
-        unsafe { (self.f.eglSwapBuffers)(self.dpy, self.surf) != 0 }
+    /// eglSwapBuffers: attaches the new buffer and commits the surface. `damage`
+    /// = the physical rects (x, y, w, h; y down) whose content changed since the
+    /// previous frame; None = all of it. Everything is redrawn either way, so the
+    /// back buffer's old content does not matter, only what the compositor repaints.
+    pub fn swap(&self, damage: Option<&[(i32, i32, i32, i32)]>) -> bool {
+        self.use_ctx(true);
+        unsafe {
+            match damage {
+                None => (self.f.eglSwapBuffers)(self.dpy, self.surf) != 0,
+                Some(d) => {
+                    // EGL damage rects have their origin at the bottom left
+                    let r: Vec<i32> = d
+                        .iter()
+                        .flat_map(|&(x, y, w, h)| [x, self.size.1 - y - h, w, h])
+                        .collect();
+                    (self.f.eglSwapBuffersWithDamageKHR)(
+                        self.dpy,
+                        self.surf,
+                        r.as_ptr(),
+                        d.len() as i32,
+                    ) != 0
+                }
+            }
+        }
     }
 
     /// A sync_file fd that signals once everything submitted so far has
     /// executed on the GPU (flushes). Poll it for POLLIN.
     pub fn fence(&self) -> Result<OwnedFd, String> {
+        self.use_ctx(false);
         unsafe {
             let f = &self.f;
             let a = [
