@@ -70,6 +70,13 @@ impl App {
             if sid.is_empty() {
                 continue;
             }
+            if self.off_monitor(wi) {
+                // Hyprland never renders a window outside every monitor (a
+                // scrolling layout parks windows there), so neither capture
+                // protocol ever completes for it: show the placeholder
+                self.log(format!("window {:#x} lies off its monitor: no preview", self.wins[wi].info.addr));
+                continue;
+            }
             // exact: Hyprland's ext identifier is the client's stableId
             let Some(t) = self.tops.iter().find(|t| t.identifier == sid) else {
                 self.log(format!("no ext toplevel for stableId {sid}"));
@@ -81,6 +88,16 @@ impl App {
             self.wins[wi].top = Some(t.handle.clone());
             self.wins[wi].session = Some(s);
         }
+    }
+
+    /// The window's rect does not touch its monitor's.
+    fn off_monitor(&self, wi: usize) -> bool {
+        let w = &self.wins[wi].info;
+        let Some(m) = self.st.monitors.iter().find(|m| m.name == w.monitor) else {
+            return false;
+        };
+        let (x, y, ww, wh) = (w.at.0, w.at.1, w.size.0, w.size.1);
+        x >= m.x + m.w || y >= m.y + m.h || x + ww <= m.x || y + wh <= m.y
     }
 
     fn capture_due(&self, wi: usize, now: Instant) -> bool {

@@ -454,6 +454,10 @@ Every capture rule comes from the prototype report; don't relax one without re-m
 - **Kick**: every capture request commits the overlay of the window's monitor (1 px damage). Hyprland serves a
   pending capture at that monitor's next repaint and schedules none itself; this is why there is an overlay
   on every monitor. A monitor that is DPMS-off never repaints, so its windows get no previews.
+- **A window outside every monitor gets no preview**: Hyprland does not render it, and neither capture
+  protocol ever completes (tested with both on a `scrolling`-layout workspace, whose off-screen columns sit
+  beside the monitor). Such windows (their rect doesn't touch their monitor's) are not captured at all and
+  show a placeholder with the app name and title, like any tile before its first capture.
 - Unselected tiles capture at 8/s, the selected one as fast as it comes; without animation an overlay commits
   at most every 40 ms and damages only changed tiles (Hyprland's cost follows our commits). Measured on the
   Framework 12, three windows: Hyprland ~5 % of a core while open.

@@ -170,7 +170,9 @@ impl App {
             .collect();
         let order = self.draw_order(oi);
         let pointer = self.pointer.filter(|(o, _, _)| *o == oi);
-        let mut texts: Vec<(Option<TextTex>, Option<TextTex>)> = vec![];
+        // per tile: the selected tile's title pill, and the placeholder's app
+        // name and title (no preview yet, or none possible)
+        let mut texts: Vec<(Option<TextTex>, Option<TextTex>, Option<TextTex>)> = vec![];
         for &wi in &order {
             let r = self.tile_rect(wi, now);
             let sel = self.sel == Some(wi);
@@ -182,13 +184,20 @@ impl App {
                 None
             };
             let has = self.wins[wi].tile.as_ref().is_some_and(|t| t.has_content);
-            let class = if has {
-                None
+            let (class, ptitle) = if has {
+                (None, None)
             } else {
-                let c = self.wins[wi].info.class.clone();
-                self.text(&c, TITLE_PX, scale, (r.w - 16.0).max(20.0))
+                let info = self.wins[wi].info.clone();
+                let c = self.text(&info.class, LABEL_PX, scale, (r.w - 20.0).max(20.0));
+                // the selected tile shows its title in the pill already
+                let t = if sel || info.title.is_empty() {
+                    None
+                } else {
+                    self.text(&info.title, TITLE_PX, scale, (r.w - 20.0).max(20.0))
+                };
+                (c, t)
             };
-            texts.push((title, class));
+            texts.push((title, class, ptitle));
         }
         let cross = self.text("×", 17.0, scale, 40.0);
         let empty = if self.wins.iter().all(|w| w.gone)
@@ -234,10 +243,18 @@ impl App {
                 Some(t) => egl.draw(surf, ph(&r), Fill::Tex(t.tex[t.front]), radius, a, 0.0),
                 None => {
                     egl.draw(surf, ph(&r), Fill::Solid(rgba(fg, 0.10)), radius, a, 0.0);
-                    if let Some(t) = texts[k].1 {
-                        let (cx, cy) = r.center();
-                        let rr = ((cx * scale) as f32 - t.w as f32 / 2.0, (cy * scale) as f32 - t.h as f32 / 2.0, t.w as f32, t.h as f32);
-                        egl.draw(surf, rr, Fill::Mask(t.tex, rgba(fg, 0.7)), 0.0, a, 0.0);
+                    // app name, and the title under it, centred together
+                    let (c, t) = (texts[k].1, texts[k].2);
+                    let gap = 6.0 * sc;
+                    let total = c.map_or(0.0, |c| c.h as f32) + t.map_or(0.0, |t| t.h as f32 + gap);
+                    let (cx, cy) = r.center();
+                    let (cx, mut y) = ((cx * scale) as f32, (cy * scale) as f32 - total / 2.0);
+                    if let Some(c) = c {
+                        egl.draw(surf, (cx - c.w as f32 / 2.0, y, c.w as f32, c.h as f32), Fill::Mask(c.tex, rgba(fg, 0.85)), 0.0, a, 0.0);
+                        y += c.h as f32 + gap;
+                    }
+                    if let Some(t) = t {
+                        egl.draw(surf, (cx - t.w as f32 / 2.0, y, t.w as f32, t.h as f32), Fill::Mask(t.tex, rgba(fg, 0.55)), 0.0, a, 0.0);
                     }
                 }
             }
