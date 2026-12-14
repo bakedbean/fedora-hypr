@@ -477,7 +477,8 @@ without a human looking at them. The digest proves the bytes are what GitHub rec
 not who uploaded them, and the RPM's scriptlets run as root in the image build; `tests/check.sh` only
 checks binaries, units and system setup, not tether's behaviour. Accepted deliberately (weekly updates of
 a single-maintainer app); to go back to reviewed bumps, drop the CI step and run `make bump-tether` by hand. Its setup is image-owned: `tetherd.service` is `--global` enabled (it finds the compositor itself
-when started before it), `tether-btclass@hci0` enabled, a `bluetooth.service.d` drop-in adds `--experimental`
+when started before it) with a `ConditionUser=!@system` drop-in: otherwise the greeter's user manager (`greetd`)
+starts a tetherd too, which takes 5134/tcp first and makes the login user's exit with "Address already in use", `tether-btclass@hci0` enabled, a `bluetooth.service.d` drop-in adds `--experimental`
 (must be active before pairing or the bond lacks the LE half ANCS needs), the firewalld `public` zone gets the
 `tether` service via `firewall-offline-cmd` (writes `/etc/firewalld/zones/public.xml`; a locally edited
 copy on a machine wins the `/etc` merge and would need `sudo firewall-cmd --permanent --add-service=tether`),
