@@ -64,6 +64,18 @@ api v0.9.0 v0.10.0 v0.1.7
 check run 0.1.7
 check pinned 0.10.0
 
+# already current, but the tag no longer points at WSX_REF: error, untouched (a cached build would not notice)
+api v0.2.0 v0.1.7
+run 0.2.0 STUB_MOVED=0.2.0; rc=$?;    check test "$rc" -ne 0; check unchanged
+check grep -q 'tag v0.2.0 moved' "$tmp/out"
+run 0.2.0 STUB_SHA_FAIL=0.2.0; rc=$?; check test "$rc" -ne 0; check unchanged
+
+# the newest tag's commit has no successful release.yml run (tag moved after its assets were
+# published), or the runs lookup fails: error, untouched; never settles for an older release
+run 0.1.7 STUB_UNTESTED=0.2.0; rc=$?; check test "$rc" -ne 0; check unchanged
+check grep -q 'no successful release.yml run' "$tmp/out"
+run 0.1.7 STUB_RUNS_FAIL=1; rc=$?;    check test "$rc" -ne 0; check unchanged
+
 # API failure, malformed JSON, no usable release, tag lookup failure or junk: error, untouched
 api v0.2.0 v0.1.7
 run 0.1.7 STUB_API_FAIL=1; rc=$?;     check test "$rc" -ne 0; check unchanged

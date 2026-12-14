@@ -5,11 +5,15 @@
 # this keeps that pin moving.
 #
 # Releases, not main's HEAD: workspacex tags a release when Cargo.toml's version is bumped, and its
-# release workflow runs the test suite on the tagged commit before attaching binaries. A release
-# counts only once its x86_64 Linux tarball is attached, i.e. that workflow got through tests and
-# build. The tag is resolved to its commit here and WSX_REF records the commit: a tag can be moved,
-# a commit cannot, and the build checks the two still agree (see the Containerfile). Never moves
-# backwards; drafts, prereleases and non-`v<numeric>` tags are ignored.
+# release workflow (release.yml) runs the test suite on the tagged commit before attaching binaries.
+# A release is a candidate once its x86_64 Linux tarball is attached; its tag is then resolved to a
+# commit, and that commit must have a successful release.yml run of its own (head_sha), because a
+# tag and its assets can change independently: the tarball proves the tests passed on whatever the
+# tag pointed at back then, the run proves it for this commit. WSX_REF records the commit, which,
+# unlike the tag, cannot move. Never moves backwards; drafts, prereleases and non-`v<numeric>` tags
+# are ignored. When already current, the current tag is re-resolved and a tag that no longer points
+# at WSX_REF is an error: the Containerfile's own check of that only runs when the clone layer is
+# rebuilt (the weekly build is uncached, ordinary pushes are not).
 #
 # Exit 0 = pin updated or already current; non-zero = could not decide, Containerfile untouched (it
 # is only edited at the very end). The weekly CI run treats non-zero as a warning so wsx can never
@@ -40,14 +44,30 @@ listed=$(jq -r '.[] | select((.draft or .prerelease) | not)
   || die "unexpected API response"
 newest=$(sort -V <<<"$listed" | tail -1)
 [[ -n $newest ]] || die "no usable release found"
+
+# the commit a tag points at (peels annotated tags); the sha media type answers with bare text
+resolve() {
+  local sha
+  sha=$(api -H 'Accept: application/vnd.github.sha' \
+    "https://api.github.com/repos/$repo/commits/v$1") || die "could not resolve v$1"
+  [[ $sha =~ ^[0-9a-f]{40}$ ]] || die "v$1 resolved to '$sha', not a commit"
+  echo "$sha"
+}
+
 if [[ $newest == "$current" || $(printf '%s\n%s\n' "$current" "$newest" | sort -V | tail -1) != "$newest" ]]; then
+  pinned=$(sed -nE 's/^ARG WSX_REF=([0-9a-f]{40})$/\1/p' "$cf")
+  now=$(resolve "$current")
+  [[ $now == "$pinned" ]] || die "tag v$current moved from $pinned to $now; pin unchanged, check upstream"
   echo "bump-wsx: already current ($current)"; exit 0
 fi
 
-# the commit the tag points at (peels annotated tags); the sha media type answers with bare text
-ref=$(api -H 'Accept: application/vnd.github.sha' \
-  "https://api.github.com/repos/$repo/commits/v$newest") || die "could not resolve v$newest"
-[[ $ref =~ ^[0-9a-f]{40}$ ]] || die "v$newest resolved to '$ref', not a commit"
+ref=$(resolve "$newest")
+runs=$(api -H 'Accept: application/vnd.github+json' \
+  "https://api.github.com/repos/$repo/actions/workflows/release.yml/runs?head_sha=$ref&status=success&per_page=1") \
+  || die "could not look up release.yml runs for $ref"
+tested=$(jq -r --arg s "$ref" '[.workflow_runs[] | select(.head_sha == $s and .conclusion == "success")] | length' <<<"$runs") \
+  || die "unexpected API response for release.yml runs"
+[[ $tested -gt 0 ]] || die "v$newest ($ref) has no successful release.yml run; pin unchanged"
 
 sed -i -E -e "s/^ARG WSX_VERSION=.*/ARG WSX_VERSION=${newest}/" \
           -e "s/^ARG WSX_REF=.*/ARG WSX_REF=${ref}/" "$cf"

@@ -5,7 +5,8 @@
 # --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker).
 # Only the final stage ships; this one is dropped. wsx is pinned to a release of workspacex:
 # WSX_VERSION is its tag (minus the v), WSX_REF the commit that tag pointed at when pinned, and
-# the clone fails if the tag has since moved. tools/bump-wsx.sh (weekly CI, `make bump-wsx`)
+# the clone fails if the tag has since moved (checked whenever this layer is rebuilt; the weekly
+# build is uncached). tools/bump-wsx.sh (weekly CI, `make bump-wsx`)
 # moves both to the newest release.
 FROM registry.fedoraproject.org/fedora:44@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7 AS rust-build
 ARG WSX_VERSION=0.2.0

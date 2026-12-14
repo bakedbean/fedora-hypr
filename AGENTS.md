@@ -444,10 +444,13 @@ Rust binaries not packaged anywhere (`wsx`, `waybar-docker`) are built in the `r
 Containerfile (`registry.fedoraproject.org/fedora:44` + cargo; rustc 1.98 there, wsx needs ≥1.88). wsx is
 pinned to a release of github.com/bakedbean/workspacex: `ARG WSX_VERSION` (the tag minus `v`) and `ARG WSX_REF`
 (the commit it pointed at), pinned rather than tracking main so the layer cache keys on it and each image holds
-a known wsx; the clone fails if the tag no longer points at `WSX_REF`. The weekly CI run moves both with
-`tools/bump-wsx.sh` (`make bump-wsx`) to the newest non-draft, non-prerelease `v<numeric>` release that has
-its `x86_64-unknown-linux-gnu` tarball attached — workspacex's release workflow attaches it only after its
-tests pass on the tagged commit — never backwards; any API failure leaves the pin and CI only warns. Nothing
+a known wsx. The weekly CI run moves both with `tools/bump-wsx.sh` (`make bump-wsx`) to the newest
+non-draft, non-prerelease `v<numeric>` release (of the newest 100) that has its `x86_64-unknown-linux-gnu`
+tarball attached, provided the commit its tag resolves to has a successful run of workspacex's `release.yml`
+(which tests before it builds) — the tarball alone would not prove that, since a tag can be moved after its
+assets were published. Never backwards; a moved tag (the current one included) or any API failure leaves the
+pin and CI only warns. The clone also fails if the tag no longer points at `WSX_REF`, but only when that layer
+is rebuilt: the weekly build is uncached, a cached push build does not revalidate it. Nothing
 probes the build beforehand: a release that doesn't compile with Fedora's rustc fails that week's build
 (nothing published, base refresh lost too) — pin it back by hand and re-run. waybar-docker
 is `cargo install`ed by version. Cargo registry and target dirs are `--mount=type=cache`d, so a rebuild
