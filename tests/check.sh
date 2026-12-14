@@ -128,19 +128,18 @@ check grep -qx io.dbeaver.DBeaverCommunity /usr/share/fedora-hypr/flatpaks.txt
 check bash /tests/theme_test.sh
 
 # --- Task 6: default config + skel
-# Hyprland refuses to run as root without --i-am-really-stupid, and needs
-# XDG_RUNTIME_DIR set even for a headless --verify-config; check.sh runs as
-# root in the build container, so both are supplied here.
-check bash -c '
-  export HOME=$(mktemp -d); cp -r /etc/skel/. "$HOME"; export FH_PATH=/usr/share/fedora-hypr
-  export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 "$XDG_RUNTIME_DIR"
-  FH_THEME_SKIP_BACKGROUND=1 fh-theme-set tokyo-night
-  Hyprland --verify-config --i-am-really-stupid'
+# Headless --verify-config needs XDG_RUNTIME_DIR, and runs as an unprivileged user (as a real
+# session does): as root, Hyprland 0.57 binds its event socket at "/.socket2.sock" (the instance
+# path is empty when verifying) and then segfaults adding it to the event loop verify mode lacks.
+verify_as_nobody() {
+  local home rt; home=$(mktemp -d) rt=$(mktemp -d)
+  cp -r /etc/skel/. "$home"; chown -R nobody "$home" "$rt"; chmod 700 "$rt"
+  runuser -u nobody -- env -i PATH=/usr/bin:/usr/sbin HOME="$home" FH_PATH=/usr/share/fedora-hypr \
+    XDG_RUNTIME_DIR="$rt" FH_THEME_SKIP_BACKGROUND=1 bash -c "$1"
+}
+check verify_as_nobody 'fh-theme-set tokyo-night && Hyprland --verify-config'
 # a FRESH skel HOME with no theme rendered yet must still load (the theme module is optional)
-check bash -c '
-  export HOME=$(mktemp -d); cp -r /etc/skel/. "$HOME"; export FH_PATH=/usr/share/fedora-hypr
-  export XDG_RUNTIME_DIR=$(mktemp -d); chmod 700 "$XDG_RUNTIME_DIR"
-  Hyprland --verify-config --i-am-really-stupid'
+check verify_as_nobody 'Hyprland --verify-config'
 # hypridle/hyprlock only search ~/.config/hypr, so their configs live in skel (users own them)
 check test -f /etc/skel/.config/hypr/hypridle.conf
 check test -f /etc/skel/.config/hypr/hyprlock.conf
