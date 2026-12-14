@@ -43,13 +43,22 @@ use wayland_protocols::wp::linux_dmabuf::zv1::client::{
     zwp_linux_buffer_params_v1::{self, ZwpLinuxBufferParamsV1},
     zwp_linux_dmabuf_v1::ZwpLinuxDmabufV1,
 };
-use wayland_protocols::wp::viewporter::client::{wp_viewport::WpViewport, wp_viewporter::WpViewporter};
+use wayland_protocols::wp::viewporter::client::{
+    wp_viewport::WpViewport, wp_viewporter::WpViewporter,
+};
 use wayland_protocols_wlr::layer_shell::v1::client::{
     zwlr_layer_shell_v1::{self, ZwlrLayerShellV1},
     zwlr_layer_surface_v1::{self, ZwlrLayerSurfaceV1},
 };
 
-#[allow(dead_code, non_camel_case_types, non_upper_case_globals, non_snake_case, unused_imports, clippy::all)]
+#[allow(
+    dead_code,
+    non_camel_case_types,
+    non_upper_case_globals,
+    non_snake_case,
+    unused_imports,
+    clippy::all
+)]
 mod hyprland_export {
     use wayland_client;
     use wayland_client::protocol::*;
@@ -171,7 +180,12 @@ fn parse_opts() -> Opts {
                 }
             }
             "--linear" => o.linear = true,
-            "--timeout" => o.timeout = it.next().and_then(|s| s.parse().ok()).unwrap_or_else(|| usage()),
+            "--timeout" => {
+                o.timeout = it
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .unwrap_or_else(|| usage())
+            }
             "--ignore-damage" => o.ignore_damage = true,
             "--no-display" => o.no_display = true,
             "--pace" => {
@@ -183,7 +197,14 @@ fn parse_opts() -> Opts {
             }
             "--idle" => o.idle = true,
             "--no-capture" => o.no_capture = true,
-            "--fps" => o.fps = Some(it.next().and_then(|s| s.parse().ok()).filter(|f: &f64| *f > 0.0).unwrap_or_else(|| usage())),
+            "--fps" => {
+                o.fps = Some(
+                    it.next()
+                        .and_then(|s| s.parse().ok())
+                        .filter(|f: &f64| *f > 0.0)
+                        .unwrap_or_else(|| usage()),
+                )
+            }
             "--mod" => {
                 o.modifier = it
                     .next()
@@ -214,7 +235,10 @@ struct Client {
 }
 
 fn hyprctl_json(args: &[&str]) -> serde_json::Value {
-    let out = Command::new("hyprctl").args(args).output().expect("hyprctl");
+    let out = Command::new("hyprctl")
+        .args(args)
+        .output()
+        .expect("hyprctl");
     serde_json::from_slice(&out.stdout).unwrap_or(serde_json::Value::Null)
 }
 
@@ -226,7 +250,10 @@ fn parse_client(v: &serde_json::Value) -> Option<Client> {
         class: v["class"].as_str().unwrap_or("").into(),
         title: v["title"].as_str().unwrap_or("").into(),
         workspace: v["workspace"]["id"].as_i64().unwrap_or(0),
-        size: (v["size"][0].as_i64().unwrap_or(1) as i32, v["size"][1].as_i64().unwrap_or(1) as i32),
+        size: (
+            v["size"][0].as_i64().unwrap_or(1) as i32,
+            v["size"][1].as_i64().unwrap_or(1) as i32,
+        ),
     })
 }
 
@@ -252,7 +279,10 @@ fn pick_clients(o: &Opts) -> Vec<Client> {
             .filter_map(|s| u64::from_str_radix(s.trim_start_matches("0x"), 16).ok())
             .collect()
     };
-    wanted.iter().filter_map(|w| all.iter().find(|c| c.addr == *w).cloned()).collect()
+    wanted
+        .iter()
+        .filter_map(|w| all.iter().find(|c| c.addr == *w).cloned())
+        .collect()
 }
 
 // ---------------------------------------------------------------- state
@@ -357,7 +387,8 @@ fn mono_now() -> (u64, u32) {
 }
 
 fn memfd(size: usize) -> OwnedFd {
-    let fd = rustix::fs::memfd_create("overview-proto", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd");
+    let fd =
+        rustix::fs::memfd_create("overview-proto", rustix::fs::MemfdFlags::CLOEXEC).expect("memfd");
     rustix::fs::ftruncate(&fd, size as u64).expect("ftruncate");
     fd
 }
@@ -376,7 +407,10 @@ impl App {
             let (cx, cy) = (m + (i as i32 % cols) * cw, m + (i as i32 / cols) * ch);
             let (aw, ah) = (cw - m, ch - m);
             let s = (aw as f64 / t.c.size.0 as f64).min(ah as f64 / t.c.size.1 as f64);
-            let (dw, dh) = (((t.c.size.0 as f64) * s) as i32, ((t.c.size.1 as f64) * s) as i32);
+            let (dw, dh) = (
+                ((t.c.size.0 as f64) * s) as i32,
+                ((t.c.size.1 as f64) * s) as i32,
+            );
             t.dest = (dw.max(1), dh.max(1));
             t._sub.set_position(cx + (aw - dw) / 2, cy + (ah - dh) / 2);
             t.vp.set_destination(t.dest.0, t.dest.1);
@@ -386,28 +420,54 @@ impl App {
     fn draw_bg(&mut self, qh: &QueueHandle<App>) {
         if self.bg_buf.is_none() {
             let fd = memfd(4);
-            File::from(fd.try_clone().unwrap()).write_all(&[0x0c, 0x0c, 0x0c, 0xd8]).unwrap(); // premultiplied BGRA
+            File::from(fd.try_clone().unwrap())
+                .write_all(&[0x0c, 0x0c, 0x0c, 0xd8])
+                .unwrap(); // premultiplied BGRA
             let pool = self.shm.create_pool(fd.as_fd(), 4, qh, ());
-            let b = pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, qh, (usize::MAX, 0u64));
+            let b =
+                pool.create_buffer(0, 1, 1, 4, wl_shm::Format::Argb8888, qh, (usize::MAX, 0u64));
             pool.destroy();
             self.bg_buf = Some((b, fd));
         }
-        self.surface.attach(Some(&self.bg_buf.as_ref().unwrap().0), 0, 0);
+        self.surface
+            .attach(Some(&self.bg_buf.as_ref().unwrap().0), 0, 0);
         self.bg_vp.set_destination(self.size.0, self.size.1);
         self.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         self.surface.commit();
     }
 
     /// A free buffer of the right shape for target `ti`, allocating if needed.
-    fn get_buf(&mut self, ti: usize, kind: Kind, fourcc: u32, w: u32, h: u32, stride: u32, mods: &[u64], qh: &QueueHandle<App>) -> Option<usize> {
+    #[allow(clippy::too_many_arguments)]
+    fn get_buf(
+        &mut self,
+        ti: usize,
+        kind: Kind,
+        fourcc: u32,
+        w: u32,
+        h: u32,
+        stride: u32,
+        mods: &[u64],
+        qh: &QueueHandle<App>,
+    ) -> Option<usize> {
         let t = &mut self.targets[ti];
         let gen = t.ext_gen;
-        let fits = |b: &Buf| b.kind == kind && b.w == w && b.h == h && b.fourcc == fourcc && b.stride == stride && b.gen == gen;
+        let fits = |b: &Buf| {
+            b.kind == kind
+                && b.w == w
+                && b.h == h
+                && b.fourcc == fourcc
+                && b.stride == stride
+                && b.gen == gen
+        };
         // drop free buffers that no longer fit (resize, new ext constraints); never the
         // attached one or one in flight. Callbacks find buffers by id, so removal is safe.
         let mut i = 0;
         while i < t.bufs.len() {
-            if !t.bufs[i].busy && Some(i) != t.attached && t.copy_idx != Some(i) && !fits(&t.bufs[i]) {
+            if !t.bufs[i].busy
+                && Some(i) != t.attached
+                && t.copy_idx != Some(i)
+                && !fits(&t.bufs[i])
+            {
                 t.bufs.remove(i).wl.destroy();
                 if let Some(a) = t.attached.as_mut() {
                     if *a > i {
@@ -423,7 +483,9 @@ impl App {
                 i += 1
             }
         }
-        if let Some(i) = (0..t.bufs.len()).find(|&i| !t.bufs[i].busy && Some(i) != t.attached && fits(&t.bufs[i])) {
+        if let Some(i) = (0..t.bufs.len())
+            .find(|&i| !t.bufs[i].busy && Some(i) != t.attached && fits(&t.bufs[i]))
+        {
             return Some(i);
         }
         if t.bufs.len() >= 4 {
@@ -438,9 +500,23 @@ impl App {
                 let fd = memfd(size);
                 let pool = self.shm.create_pool(fd.as_fd(), size as i32, qh, ());
                 let fmt = wl_shm::Format::try_from(fourcc_to_shm(fourcc)).ok()?;
-                let wl = pool.create_buffer(0, w as i32, h as i32, stride as i32, fmt, qh, (ti, id));
+                let wl =
+                    pool.create_buffer(0, w as i32, h as i32, stride as i32, fmt, qh, (ti, id));
                 pool.destroy();
-                Buf { id, wl, busy: false, w, h, fourcc, stride, gen, damage: None, kind, _fd: Some(fd), _bo: None }
+                Buf {
+                    id,
+                    wl,
+                    busy: false,
+                    w,
+                    h,
+                    fourcc,
+                    stride,
+                    gen,
+                    damage: None,
+                    kind,
+                    _fd: Some(fd),
+                    _bo: None,
+                }
             }
             Kind::Dmabuf => {
                 let gbm = self.gbm.as_ref()?;
@@ -453,9 +529,23 @@ impl App {
                 };
                 let params = self.dmabuf.as_ref()?.create_params(qh, ());
                 for (pi, p) in bo.planes.iter().enumerate() {
-                    params.add(p.fd.as_fd(), pi as u32, p.offset, p.stride, (bo.modifier >> 32) as u32, bo.modifier as u32);
+                    params.add(
+                        p.fd.as_fd(),
+                        pi as u32,
+                        p.offset,
+                        p.stride,
+                        (bo.modifier >> 32) as u32,
+                        bo.modifier as u32,
+                    );
                 }
-                let wl = params.create_immed(w as i32, h as i32, fourcc, zwp_linux_buffer_params_v1::Flags::empty(), qh, (ti, id));
+                let wl = params.create_immed(
+                    w as i32,
+                    h as i32,
+                    fourcc,
+                    zwp_linux_buffer_params_v1::Flags::empty(),
+                    qh,
+                    (ti, id),
+                );
                 params.destroy();
                 if self.o.verbose {
                     eprintln!(
@@ -465,7 +555,20 @@ impl App {
                         bo.planes.len()
                     );
                 }
-                Buf { id, wl, busy: false, w, h, fourcc, stride, gen, damage: None, kind, _fd: None, _bo: Some(bo) }
+                Buf {
+                    id,
+                    wl,
+                    busy: false,
+                    w,
+                    h,
+                    fourcc,
+                    stride,
+                    gen,
+                    damage: None,
+                    kind,
+                    _fd: None,
+                    _bo: Some(bo),
+                }
             }
         };
         self.targets[ti].bufs.push(buf);
@@ -568,7 +671,10 @@ impl App {
                         self.ext_tops[j].app_id == c.class && self.ext_tops[j].title == c.title
                     }
             }) else {
-                eprintln!("[{ti}] no ext toplevel matches stableId={:?} class={:?} title={:?}", c.stable_id, c.class, c.title);
+                eprintln!(
+                    "[{ti}] no ext toplevel matches stableId={:?} class={:?} title={:?}",
+                    c.stable_id, c.class, c.title
+                );
                 continue;
             };
             used[j] = true;
@@ -577,10 +683,19 @@ impl App {
                 "[{ti}] {:#x} <-> ext identifier {:?} ({})",
                 c.addr,
                 et.identifier,
-                if by_id { "by stableId" } else { "FALLBACK by class+title" }
+                if by_id {
+                    "by stableId"
+                } else {
+                    "FALLBACK by class+title"
+                }
             );
             let source = src.create_source(&et.handle, qh, ());
-            let s = copy.create_session(&source, ext_image_copy_capture_manager_v1::Options::empty(), qh, ti);
+            let s = copy.create_session(
+                &source,
+                ext_image_copy_capture_manager_v1::Options::empty(),
+                qh,
+                ti,
+            );
             let t = &mut self.targets[ti];
             t.ext_handle = Some(et.handle.clone());
             t.session = Some(s);
@@ -612,8 +727,14 @@ impl App {
                 "[{ti}] session: {}x{} shm={:?} dmabuf={:?} -> {:?}",
                 w,
                 h,
-                t.ext_shm.iter().map(|f| gbm::fourcc_str(shm_to_fourcc(*f))).collect::<Vec<_>>(),
-                t.ext_dma.iter().map(|(f, m)| (gbm::fourcc_str(*f), m.len())).collect::<Vec<_>>(),
+                t.ext_shm
+                    .iter()
+                    .map(|f| gbm::fourcc_str(shm_to_fourcc(*f)))
+                    .collect::<Vec<_>>(),
+                t.ext_dma
+                    .iter()
+                    .map(|(f, m)| (gbm::fourcc_str(*f), m.len()))
+                    .collect::<Vec<_>>(),
                 pick.as_ref().map(|p| p.0)
             );
             self.targets[ti].logged_fmt = true;
@@ -623,7 +744,13 @@ impl App {
             return;
         };
         // implicit modifier (INVALID) means "let gbm choose"
-        let mods: Vec<u64> = if self.o.linear { vec![0] } else { mods.into_iter().filter(|m| *m != gbm::MOD_INVALID).collect() };
+        let mods: Vec<u64> = if self.o.linear {
+            vec![0]
+        } else {
+            mods.into_iter()
+                .filter(|m| *m != gbm::MOD_INVALID)
+                .collect()
+        };
         let Some(bi) = self.get_buf(ti, k, f, w, h, w * 4, &mods, qh) else {
             self.fail(ti, "no free buffer");
             return;
@@ -640,7 +767,9 @@ impl App {
         // (accumulated from other frames' damage events); the compositor adds its own
         match t.bufs[bi].damage.replace(vec![]) {
             None => fr.damage_buffer(0, 0, w as i32, h as i32),
-            Some(rects) => rects.iter().for_each(|&(x, y, rw, rh)| fr.damage_buffer(x, y, rw, rh)),
+            Some(rects) => rects
+                .iter()
+                .for_each(|&(x, y, rw, rh)| fr.damage_buffer(x, y, rw, rh)),
         }
         fr.capture();
         t.ef = Some(fr);
@@ -701,7 +830,11 @@ impl App {
             return;
         }
         t.surface.attach(Some(&t.bufs[bi].wl), 0, 0);
-        t.surface.set_buffer_transform(if t.y_invert { wl_output::Transform::Flipped180 } else { wl_output::Transform::Normal });
+        t.surface.set_buffer_transform(if t.y_invert {
+            wl_output::Transform::Flipped180
+        } else {
+            wl_output::Transform::Normal
+        });
         t.surface.damage_buffer(0, 0, i32::MAX, i32::MAX);
         if pace_cb {
             t.surface.frame(qh, ti);
@@ -719,7 +852,15 @@ impl App {
 // ---------------------------------------------------------------- dispatch
 
 impl Dispatch<WlRegistry, GlobalListContents> for App {
-    fn event(_: &mut Self, _: &WlRegistry, _: <WlRegistry as Proxy>::Event, _: &GlobalListContents, _: &Connection, _: &QueueHandle<Self>) {}
+    fn event(
+        _: &mut Self,
+        _: &WlRegistry,
+        _: <WlRegistry as Proxy>::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
 }
 
 delegate_noop!(App: WlCompositor);
@@ -738,7 +879,14 @@ delegate_noop!(App: ignore WlSurface);
 delegate_noop!(App: ignore ZwpLinuxDmabufV1);
 
 impl Dispatch<ZwpLinuxBufferParamsV1, ()> for App {
-    fn event(s: &mut Self, _: &ZwpLinuxBufferParamsV1, e: zwp_linux_buffer_params_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ZwpLinuxBufferParamsV1,
+        e: zwp_linux_buffer_params_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let zwp_linux_buffer_params_v1::Event::Failed = e {
             eprintln!("dmabuf import failed");
             s.exit = Some("dmabuf import failed");
@@ -747,7 +895,14 @@ impl Dispatch<ZwpLinuxBufferParamsV1, ()> for App {
 }
 
 impl Dispatch<WlBuffer, (usize, u64)> for App {
-    fn event(s: &mut Self, _: &WlBuffer, _: wayland_client::protocol::wl_buffer::Event, d: &(usize, u64), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &WlBuffer,
+        _: wayland_client::protocol::wl_buffer::Event,
+        d: &(usize, u64),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let Some(t) = s.targets.get_mut(d.0) {
             if let Some(i) = t.bufs.iter().position(|b| b.id == d.1) {
                 // ignore a release of the buffer a copy is writing into right now
@@ -760,7 +915,14 @@ impl Dispatch<WlBuffer, (usize, u64)> for App {
 }
 
 impl Dispatch<WlCallback, usize> for App {
-    fn event(s: &mut Self, _: &WlCallback, _: wayland_client::protocol::wl_callback::Event, ti: &usize, _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &WlCallback,
+        _: wayland_client::protocol::wl_callback::Event,
+        ti: &usize,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         // the previous frame was presented: pace the next capture to the display
         s.targets[*ti].cb_pending = false;
         s.request(*ti, qh);
@@ -768,8 +930,18 @@ impl Dispatch<WlCallback, usize> for App {
 }
 
 impl Dispatch<WlSeat, ()> for App {
-    fn event(_: &mut Self, seat: &WlSeat, e: wl_seat::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
-        if let wl_seat::Event::Capabilities { capabilities: WEnum::Value(c) } = e {
+    fn event(
+        _: &mut Self,
+        seat: &WlSeat,
+        e: wl_seat::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
+        if let wl_seat::Event::Capabilities {
+            capabilities: WEnum::Value(c),
+        } = e
+        {
             if c.contains(wl_seat::Capability::Keyboard) {
                 seat.get_keyboard(qh, ());
             }
@@ -778,17 +950,40 @@ impl Dispatch<WlSeat, ()> for App {
 }
 
 impl Dispatch<WlKeyboard, ()> for App {
-    fn event(s: &mut Self, _: &WlKeyboard, e: wl_keyboard::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        if let wl_keyboard::Event::Key { key: 1, state: WEnum::Value(wl_keyboard::KeyState::Pressed), .. } = e {
+    fn event(
+        s: &mut Self,
+        _: &WlKeyboard,
+        e: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key {
+            key: 1,
+            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+            ..
+        } = e
+        {
             s.exit = Some("Esc");
         }
     }
 }
 
 impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
-    fn event(s: &mut Self, ls: &ZwlrLayerSurfaceV1, e: zwlr_layer_surface_v1::Event, _: &(), _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        ls: &ZwlrLayerSurfaceV1,
+        e: zwlr_layer_surface_v1::Event,
+        _: &(),
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         match e {
-            zwlr_layer_surface_v1::Event::Configure { serial, width, height } => {
+            zwlr_layer_surface_v1::Event::Configure {
+                serial,
+                width,
+                height,
+            } => {
                 ls.ack_configure(serial);
                 s.size = (width as i32, height as i32);
                 s.layout();
@@ -812,23 +1007,46 @@ impl Dispatch<ZwlrLayerSurfaceV1, ()> for App {
 }
 
 impl Dispatch<HyprlandToplevelExportFrameV1, usize> for App {
-    fn event(s: &mut Self, _: &HyprlandToplevelExportFrameV1, e: hframe::Event, ti: &usize, _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &HyprlandToplevelExportFrameV1,
+        e: hframe::Event,
+        ti: &usize,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         let ti = *ti;
         match e {
-            hframe::Event::Buffer { format, width, height, stride } => {
+            hframe::Event::Buffer {
+                format,
+                width,
+                height,
+                stride,
+            } => {
                 let f: u32 = match format {
                     WEnum::Value(v) => v as u32,
                     WEnum::Unknown(u) => u,
                 };
                 s.targets[ti].shm_fmt = Some((f, width, height, stride))
             }
-            hframe::Event::LinuxDmabuf { format, width, height } => s.targets[ti].dma_fmt = Some((format, width, height)),
+            hframe::Event::LinuxDmabuf {
+                format,
+                width,
+                height,
+            } => s.targets[ti].dma_fmt = Some((format, width, height)),
             hframe::Event::BufferDone => s.hypr_buffer_done(ti, qh),
-            hframe::Event::Damage { width, height, .. } => s.targets[ti].st.damage_px += width as u64 * height as u64,
-            hframe::Event::Flags { flags } => {
-                s.targets[ti].y_invert = matches!(flags, WEnum::Value(f) if f.contains(hframe::Flags::YInvert))
+            hframe::Event::Damage { width, height, .. } => {
+                s.targets[ti].st.damage_px += width as u64 * height as u64
             }
-            hframe::Event::Ready { tv_sec_hi, tv_sec_lo, tv_nsec } => {
+            hframe::Event::Flags { flags } => {
+                s.targets[ti].y_invert =
+                    matches!(flags, WEnum::Value(f) if f.contains(hframe::Flags::YInvert))
+            }
+            hframe::Event::Ready {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+            } => {
                 s.targets[ti].pts = Some((((tv_sec_hi as u64) << 32) | tv_sec_lo as u64, tv_nsec));
                 s.ready(ti, qh)
             }
@@ -838,9 +1056,21 @@ impl Dispatch<HyprlandToplevelExportFrameV1, usize> for App {
 }
 
 impl Dispatch<ExtForeignToplevelListV1, ()> for App {
-    fn event(s: &mut Self, _: &ExtForeignToplevelListV1, e: ext_foreign_toplevel_list_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtForeignToplevelListV1,
+        e: ext_foreign_toplevel_list_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
         if let ext_foreign_toplevel_list_v1::Event::Toplevel { toplevel } = e {
-            s.ext_tops.push(ExtTop { handle: toplevel, title: String::new(), app_id: String::new(), identifier: String::new() });
+            s.ext_tops.push(ExtTop {
+                handle: toplevel,
+                title: String::new(),
+                app_id: String::new(),
+                identifier: String::new(),
+            });
         }
     }
     wayland_client::event_created_child!(App, ExtForeignToplevelListV1, [
@@ -849,19 +1079,37 @@ impl Dispatch<ExtForeignToplevelListV1, ()> for App {
 }
 
 impl Dispatch<ExtForeignToplevelHandleV1, ()> for App {
-    fn event(s: &mut Self, h: &ExtForeignToplevelHandleV1, e: ext_foreign_toplevel_handle_v1::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
-        let Some(t) = s.ext_tops.iter_mut().find(|t| &t.handle == h) else { return };
+    fn event(
+        s: &mut Self,
+        h: &ExtForeignToplevelHandleV1,
+        e: ext_foreign_toplevel_handle_v1::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let Some(t) = s.ext_tops.iter_mut().find(|t| &t.handle == h) else {
+            return;
+        };
         match e {
             ext_foreign_toplevel_handle_v1::Event::Title { title } => t.title = title,
             ext_foreign_toplevel_handle_v1::Event::AppId { app_id } => t.app_id = app_id,
-            ext_foreign_toplevel_handle_v1::Event::Identifier { identifier } => t.identifier = identifier,
+            ext_foreign_toplevel_handle_v1::Event::Identifier { identifier } => {
+                t.identifier = identifier
+            }
             _ => {}
         }
     }
 }
 
 impl Dispatch<ExtImageCopyCaptureSessionV1, usize> for App {
-    fn event(s: &mut Self, _: &ExtImageCopyCaptureSessionV1, e: ext_image_copy_capture_session_v1::Event, ti: &usize, _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtImageCopyCaptureSessionV1,
+        e: ext_image_copy_capture_session_v1::Event,
+        ti: &usize,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         use ext_image_copy_capture_session_v1::Event as E;
         let ti = *ti;
         let t = &mut s.targets[ti];
@@ -881,7 +1129,10 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, usize> for App {
                 WEnum::Unknown(u) => u,
             }),
             E::DmabufFormat { format, modifiers } => {
-                let m = modifiers.chunks_exact(8).map(|c| u64::from_ne_bytes(c.try_into().unwrap())).collect();
+                let m = modifiers
+                    .chunks_exact(8)
+                    .map(|c| u64::from_ne_bytes(c.try_into().unwrap()))
+                    .collect();
                 t.ext_dma.push((format, m));
             }
             E::Done => {
@@ -902,14 +1153,27 @@ impl Dispatch<ExtImageCopyCaptureSessionV1, usize> for App {
 }
 
 impl Dispatch<ExtImageCopyCaptureFrameV1, usize> for App {
-    fn event(s: &mut Self, _: &ExtImageCopyCaptureFrameV1, e: ext_image_copy_capture_frame_v1::Event, ti: &usize, _: &Connection, qh: &QueueHandle<Self>) {
+    fn event(
+        s: &mut Self,
+        _: &ExtImageCopyCaptureFrameV1,
+        e: ext_image_copy_capture_frame_v1::Event,
+        ti: &usize,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+    ) {
         use ext_image_copy_capture_frame_v1::Event as E;
         let ti = *ti;
         match e {
             E::Transform { transform } => {
-                s.targets[ti].y_invert = matches!(transform, WEnum::Value(wl_output::Transform::Flipped180))
+                s.targets[ti].y_invert =
+                    matches!(transform, WEnum::Value(wl_output::Transform::Flipped180))
             }
-            E::Damage { x, y, width, height } => {
+            E::Damage {
+                x,
+                y,
+                width,
+                height,
+            } => {
                 let t = &mut s.targets[ti];
                 t.st.damage_px += width as u64 * height as u64;
                 // every other buffer is now stale in this region
@@ -930,9 +1194,11 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, usize> for App {
                     }
                 }
             }
-            E::PresentationTime { tv_sec_hi, tv_sec_lo, tv_nsec } => {
-                s.targets[ti].pts = Some((((tv_sec_hi as u64) << 32) | tv_sec_lo as u64, tv_nsec))
-            }
+            E::PresentationTime {
+                tv_sec_hi,
+                tv_sec_lo,
+                tv_nsec,
+            } => s.targets[ti].pts = Some((((tv_sec_hi as u64) << 32) | tv_sec_lo as u64, tv_nsec)),
             E::Ready => s.ready(ti, qh),
             E::Failed { reason } => s.fail(ti, &format!("ext failed: {reason:?}")),
             _ => {}
@@ -957,7 +1223,11 @@ fn main() {
         let a = procstat::sample(pid);
         std::thread::sleep(Duration::from_secs_f64(o.timeout));
         let (_, _, cc, cg) = procstat::delta(&a, &procstat::sample(pid));
-        println!("idle {:.1}s: Hyprland CPU {cc:.1}%  Hyprland GPU {}", o.timeout, procstat::fmt_gpu(cg));
+        println!(
+            "idle {:.1}s: Hyprland CPU {cc:.1}%  Hyprland GPU {}",
+            o.timeout,
+            procstat::fmt_gpu(cg)
+        );
         return;
     }
     let clients = pick_clients(&o);
@@ -966,7 +1236,10 @@ fn main() {
         std::process::exit(1);
     }
     for c in &clients {
-        eprintln!("target {:#x} handle {:#010x} ws {} {} {:?} {}x{}", c.addr, c.addr as u32, c.workspace, c.class, c.title, c.size.0, c.size.1);
+        eprintln!(
+            "target {:#x} handle {:#010x} ws {} {} {:?} {}x{}",
+            c.addr, c.addr as u32, c.workspace, c.class, c.title, c.size.0, c.size.1
+        );
     }
 
     // independent watchdog: the main loop checks the deadline every 50 ms, but a
@@ -974,7 +1247,10 @@ fn main() {
     let hard = Duration::from_secs_f64(o.timeout + 5.0);
     std::thread::spawn(move || {
         std::thread::sleep(hard);
-        eprintln!("watchdog: still running {:.0}s after start, exiting", hard.as_secs_f64());
+        eprintln!(
+            "watchdog: still running {:.0}s after start, exiting",
+            hard.as_secs_f64()
+        );
         std::process::exit(3);
     });
     let conn = Connection::connect_to_env().expect("wayland");
@@ -990,8 +1266,11 @@ fn main() {
     let hmgr: Option<HyprlandToplevelExportManagerV1> = globals.bind(&qh, 1..=2, ()).ok();
     let ext_src = globals.bind(&qh, 1..=1, ()).ok();
     let ext_copy = globals.bind(&qh, 1..=1, ()).ok();
-    let ext_list: Option<ExtForeignToplevelListV1> =
-        if o.proto == Proto::Ext { globals.bind(&qh, 1..=1, ()).ok() } else { None };
+    let ext_list: Option<ExtForeignToplevelListV1> = if o.proto == Proto::Ext {
+        globals.bind(&qh, 1..=1, ()).ok()
+    } else {
+        None
+    };
     let _ = seat;
     eprintln!(
         "globals: hyprland_toplevel_export={} ext_image_copy_capture={} ext_toplevel_source={} linux_dmabuf={}",
@@ -1014,7 +1293,14 @@ fn main() {
 
     let surface = compositor.create_surface(&qh, ());
     let bg_vp = viewporter.get_viewport(&surface, &qh, ());
-    let layer = layer_shell.get_layer_surface(&surface, None, zwlr_layer_shell_v1::Layer::Overlay, "overview-proto".into(), &qh, ());
+    let layer = layer_shell.get_layer_surface(
+        &surface,
+        None,
+        zwlr_layer_shell_v1::Layer::Overlay,
+        "overview-proto".into(),
+        &qh,
+        (),
+    );
     use zwlr_layer_surface_v1::Anchor;
     layer.set_anchor(Anchor::Top | Anchor::Bottom | Anchor::Left | Anchor::Right);
     layer.set_size(0, 0);
@@ -1084,14 +1370,23 @@ fn main() {
         targets,
         exit: None,
     };
-    let _ = (&app.compositor, &app.subcomp, &app.viewporter, &app.ext_list, &app.layer);
+    let _ = (
+        &app.compositor,
+        &app.subcomp,
+        &app.viewporter,
+        &app.ext_list,
+        &app.layer,
+    );
     // ext toplevel list: collect titles/app_ids/identifiers before configuring
     if app.o.proto == Proto::Ext {
         queue.roundtrip(&mut app).unwrap();
         queue.roundtrip(&mut app).unwrap();
         if app.o.verbose {
             for t in &app.ext_tops {
-                eprintln!("ext toplevel {:?} {:?} id={:?}", t.app_id, t.title, t.identifier);
+                eprintln!(
+                    "ext toplevel {:?} {:?} id={:?}",
+                    t.app_id, t.title, t.identifier
+                );
             }
         }
     }
@@ -1111,7 +1406,10 @@ fn main() {
         queue.flush().ok();
         if let Some(guard) = queue.prepare_read() {
             let fd = guard.connection_fd();
-            let mut fds = [rustix::event::PollFd::new(&fd, rustix::event::PollFlags::IN)];
+            let mut fds = [rustix::event::PollFd::new(
+                &fd,
+                rustix::event::PollFlags::IN,
+            )];
             // wake for the earliest throttled/retried capture, at most 50 ms later
             let wait = app
                 .targets
@@ -1121,7 +1419,10 @@ fn main() {
                 .map(|r| r.saturating_duration_since(Instant::now()))
                 .unwrap_or(Duration::from_millis(50))
                 .min(Duration::from_millis(50));
-            let ts = rustix::event::Timespec { tv_sec: 0, tv_nsec: wait.as_nanos() as i64 };
+            let ts = rustix::event::Timespec {
+                tv_sec: 0,
+                tv_nsec: wait.as_nanos() as i64,
+            };
             let ready = rustix::event::poll(&mut fds, Some(&ts)).unwrap_or(0);
             if ready > 0 {
                 if let Err(e) = guard.read() {
@@ -1159,17 +1460,35 @@ fn main() {
                 })
                 .collect();
             if app.o.verbose || app.targets.len() <= 4 {
-                eprintln!("t={:>4.1}s fps {}", now.duration_since(start).as_secs_f64(), line.join(" "));
+                eprintln!(
+                    "t={:>4.1}s fps {}",
+                    now.duration_since(start).as_secs_f64(),
+                    line.join(" ")
+                );
             } else {
-                let tot: u64 = line.iter().filter_map(|s| s.rsplit(':').next()?.parse::<u64>().ok()).sum();
-                eprintln!("t={:>4.1}s total fps {} over {} windows", now.duration_since(start).as_secs_f64(), tot, app.targets.len());
+                let tot: u64 = line
+                    .iter()
+                    .filter_map(|s| s.rsplit(':').next()?.parse::<u64>().ok())
+                    .sum();
+                eprintln!(
+                    "t={:>4.1}s total fps {} over {} windows",
+                    now.duration_since(start).as_secs_f64(),
+                    tot,
+                    app.targets.len()
+                );
             }
         }
     }
     let s1 = procstat::sample(comp_pid);
     let (rss, hwm) = procstat::rss_kib();
-    println!("\n== exit: {} after {:.1}s ==", app.exit.unwrap_or("timeout"), start.elapsed().as_secs_f64());
-    let measured = s0.map(|s| s1.t.duration_since(s.t).as_secs_f64()).unwrap_or(0.0);
+    println!(
+        "\n== exit: {} after {:.1}s ==",
+        app.exit.unwrap_or("timeout"),
+        start.elapsed().as_secs_f64()
+    );
+    let measured = s0
+        .map(|s| s1.t.duration_since(s.t).as_secs_f64())
+        .unwrap_or(0.0);
     let mut tot_frames = 0;
     for (i, t) in app.targets.iter_mut().enumerate() {
         let b = t.bufs.first();

@@ -115,20 +115,43 @@ impl Gbm {
 
     /// Allocate a buffer object. `mods` empty = implicit modifier (driver's choice,
     /// or linear with `linear`).
-    pub fn alloc(&self, w: u32, h: u32, fourcc: u32, mods: &[u64], linear: bool) -> Result<Bo, String> {
+    pub fn alloc(
+        &self,
+        w: u32,
+        h: u32,
+        fourcc: u32,
+        mods: &[u64],
+        linear: bool,
+    ) -> Result<Bo, String> {
         let g = &self.0;
         unsafe {
             let ptr = if !mods.is_empty() {
-                (g.bo_create_mods2)(g.dev, w, h, fourcc, mods.as_ptr(), mods.len() as u32, USE_RENDERING)
+                (g.bo_create_mods2)(
+                    g.dev,
+                    w,
+                    h,
+                    fourcc,
+                    mods.as_ptr(),
+                    mods.len() as u32,
+                    USE_RENDERING,
+                )
             } else {
                 let flags = USE_RENDERING | if linear { USE_LINEAR } else { 0 };
                 (g.bo_create)(g.dev, w, h, fourcc, flags)
             };
             if ptr.is_null() {
-                return Err(format!("gbm_bo_create {w}x{h} {} failed", fourcc_str(fourcc)));
+                return Err(format!(
+                    "gbm_bo_create {w}x{h} {} failed",
+                    fourcc_str(fourcc)
+                ));
             }
             // from here on, Bo's Drop destroys ptr on every return path
-            let mut bo = Bo { ptr, gbm: Rc::clone(g), modifier: (g.modifier)(ptr), planes: Vec::new() };
+            let mut bo = Bo {
+                ptr,
+                gbm: Rc::clone(g),
+                modifier: (g.modifier)(ptr),
+                planes: Vec::new(),
+            };
             for p in 0..(g.plane_count)(ptr) {
                 let fd = (g.fd_for_plane)(ptr, p);
                 if fd < 0 {

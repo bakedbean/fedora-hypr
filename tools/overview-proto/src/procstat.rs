@@ -26,7 +26,9 @@ pub fn gpu_ns(pid: u32) -> Option<u64> {
     let mut clients: HashMap<(String, String), u64> = HashMap::new();
     let rd = fs::read_dir(format!("/proc/{pid}/fdinfo")).ok()?;
     for e in rd.flatten() {
-        let Ok(s) = fs::read_to_string(e.path()) else { continue };
+        let Ok(s) = fs::read_to_string(e.path()) else {
+            continue;
+        };
         let mut id = None;
         let mut pdev = String::new();
         let mut ns = 0u64;
@@ -57,7 +59,8 @@ pub fn gpu_ns(pid: u32) -> Option<u64> {
 }
 
 pub fn fmt_gpu(v: Option<f64>) -> String {
-    v.map(|g| format!("{g:.1}%")).unwrap_or_else(|| "n/a".into())
+    v.map(|g| format!("{g:.1}%"))
+        .unwrap_or_else(|| "n/a".into())
 }
 
 /// (VmRSS, VmHWM) in KiB for this process.
@@ -74,8 +77,13 @@ pub fn rss_kib() -> (u64, u64) {
 
 pub fn pidof(name: &str) -> Option<u32> {
     for e in fs::read_dir("/proc").ok()?.flatten() {
-        let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else { continue };
-        if fs::read_to_string(format!("/proc/{pid}/comm")).map(|c| c.trim() == name).unwrap_or(false) {
+        let Ok(pid) = e.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if fs::read_to_string(format!("/proc/{pid}/comm"))
+            .map(|c| c.trim() == name)
+            .unwrap_or(false)
+        {
             return Some(pid);
         }
     }
@@ -106,7 +114,8 @@ pub fn sample(comp: Option<u32>) -> Sample {
 pub fn delta(a: &Sample, b: &Sample) -> (f64, Option<f64>, f64, Option<f64>) {
     let dt = b.t.duration_since(a.t).as_secs_f64().max(1e-6);
     let cpu = |x: u64, y: u64| (y.saturating_sub(x)) as f64 / clk_tck() / dt * 100.0;
-    let gpu = |x: Option<u64>, y: Option<u64>| Some((y?.saturating_sub(x?)) as f64 / 1e9 / dt * 100.0);
+    let gpu =
+        |x: Option<u64>, y: Option<u64>| Some((y?.saturating_sub(x?)) as f64 / 1e9 / dt * 100.0);
     (
         cpu(a.self_cpu, b.self_cpu),
         gpu(a.self_gpu, b.self_gpu),
