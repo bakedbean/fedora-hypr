@@ -598,9 +598,12 @@ A failed CI build is safe: the machine keeps its last good image.
   The flag only feeds stock Fedora's GRUB menu auto-hide; bootc/ostree never read it, so nothing is lost.
   Fix: `build/20-services.sh` runs `systemctl --global disable grub-boot-success.timer` and
   `user-preset/05-fedora-hypr.preset` says `disable`, so a later `systemctl --global preset` can't
-  bring it back (presets: first match by file name wins). An existing install loses it on the next
-  `bootc upgrade`: its symlink is unmodified from the old image and absent from the new one, so the
-  `/etc` 3-way merge deletes it. On an older image, clear it by hand with
+  bring it back (presets: first match by file name wins). An existing install loses it when it boots
+  the deployment from its next `bootc upgrade`, *if* the symlink is still the unmodified one the old
+  image shipped: it is absent from the new image, so the `/etc` 3-way merge deletes it. A locally
+  modified/recreated link survives the merge, and a user's own enablement under
+  `~/.config/systemd/user` is never touched; verified only in the container checks, not yet on a
+  real upgrade. On an older image, clear it by hand with
   `sudo systemctl --global disable grub-boot-success.timer && systemctl --user stop grub-boot-success.timer`
   (then `systemctl --user reset-failed`). `systemctl --user disable` is not enough: it only removes links
   under `~/.config/systemd/user` and leaves the global one in `/etc/systemd/user` alone. Doing it by hand
