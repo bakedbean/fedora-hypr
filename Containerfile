@@ -2,8 +2,9 @@
 # CI's registry layer cache keys on the parent image, and base-main:44 rebuilds daily, so
 # an unpinned base would miss the cache on nearly every push. The tag stays for `TAG`.
 
-# --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker).
-# Only the final stage ships; this one is dropped. Bump WSX_REF to update wsx.
+# --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker, hyprshell).
+# Only the final stage ships; this one is dropped. Bump WSX_REF to update wsx,
+# HYPRSHELL_VERSION to update hyprshell.
 FROM registry.fedoraproject.org/fedora:44@sha256:d381f14286f97db2acefefdd60722eb7b9080f07aaf6a16ea4d495e4bb31a5d7 AS rust-build
 ARG WSX_REF=2044830ee4fea6cc1e0d7df75d7a6f24dfef89c2
 RUN dnf install -y cargo rust gcc git && dnf clean all && rustc --version
@@ -16,6 +17,15 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cargo build --release --locked \
     && install -Dm755 target/release/wsx /out/bin/wsx \
     && cargo install waybar-docker --version 0.1.2 --locked --root /out
+# hyprshell: the window overview behind fh-window-overview (GTK4 + layer-shell; the runtime
+# libs come with walker/ghostty in the package layer). 4.10.x needs Hyprland >= 0.57 and rust >= 1.92.
+# Its own RUN so a hyprshell bump doesn't rebuild wsx and vice versa.
+ARG HYPRSHELL_VERSION=4.10.11
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/hyprshell-target \
+    dnf install -y gtk4-devel gtk4-layer-shell-devel libadwaita-devel && dnf clean all \
+    && CARGO_TARGET_DIR=/src/hyprshell-target \
+       cargo install hyprshell --version "$HYPRSHELL_VERSION" --locked --root /out
 
 # --- Stage 2: ngrok, not packaged for Fedora. Pinned .deb from ngrok's apt repo (the
 # tarball URL is unversioned); a static Go binary, so only /usr/local/bin/ngrok is kept.
@@ -54,6 +64,7 @@ RUN --mount=type=cache,dst=/var/cache/dnf /ctx/10-packages.sh
 # Rust binaries from the build stage (right after packages: config-only rebuilds stay fast)
 COPY --from=rust-build /out/bin/wsx /usr/bin/wsx
 COPY --from=rust-build /out/bin/waybar-docker /usr/bin/waybar-docker
+COPY --from=rust-build /out/bin/hyprshell /usr/bin/hyprshell
 COPY --from=ngrok-fetch /out/bin/ngrok /usr/bin/ngrok
 
 # tether in its own layer so a version bump does not re-run the package layer

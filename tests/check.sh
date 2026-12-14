@@ -253,6 +253,9 @@ check command -v direnv
 check bash -c 'HOME=$(mktemp -d) wsx --version'
 # no socket in the build container: waybar-docker must still emit a JSON module payload and exit 0
 check bash -c 'DOCKER_HOST=unix:///nonexistent timeout 10 waybar-docker | jq -e .class'
+# hyprshell: the window overview behind fh-window-overview. GTK4 + layer-shell from the package layer.
+check bash -c 'hyprshell --version | grep -q "^hyprshell 4\."'
+check bash -c '! ldd /usr/bin/hyprshell | grep -q "not found"'
 # Session env via uwsm's shell preloader (/usr/share/uwsm/env, found through XDG_DATA_DIRS):
 # ~/.local/bin on PATH for Waybar's custom modules, DOCKER_HOST with a real runtime dir.
 # environment.d must NOT carry either: it cannot expand $HOME/${XDG_RUNTIME_DIR}.
