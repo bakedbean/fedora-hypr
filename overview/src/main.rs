@@ -143,29 +143,44 @@ fn signal_running(path: &PathBuf) -> bool {
     }
 }
 
-/// Become the running overview: listen on the socket, or close the one that
-/// is running and exit.
-fn single_instance(o: &Opts) -> (UnixListener, PathBuf) {
+/// Become the running overview, or close the one that is running and exit.
+///
+/// An flock on `<socket>.lock`, held for the process's lifetime, decides who
+/// owns the socket: only the holder ever unlinks or binds it, so two
+/// invocations racing each other can't both end up with an overlay. One that
+/// doesn't get the lock tells the holder to close (waiting briefly for a holder
+/// that is still starting up to bind).
+fn single_instance(o: &Opts) -> (UnixListener, PathBuf, std::fs::File) {
+    use rustix::fs::{flock, FlockOperation};
     let path = socket_path();
-    for _ in 0..2 {
-        if signal_running(&path) {
-            std::process::exit(0);
-        }
-        if o.close_only {
-            std::process::exit(0);
-        }
-        // stale (a crash): nobody answers on it
-        let _ = std::fs::remove_file(&path);
-        match UnixListener::bind(&path) {
-            Ok(l) => {
-                l.set_nonblocking(true).ok();
-                return (l, path);
+    let lock_path = path.with_extension("lock");
+    let lock = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path)
+        .unwrap_or_else(|e| die(&format!("{}: {e}", lock_path.display())));
+    if flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+        for _ in 0..20 {
+            if signal_running(&path) {
+                break;
             }
-            // another instance bound it first: close that one instead
-            Err(_) => continue,
+            std::thread::sleep(Duration::from_millis(50));
         }
+        std::process::exit(0);
     }
-    die("cannot bind the control socket")
+    if o.close_only {
+        std::process::exit(0); // nothing is running
+    }
+    // left over from a crash: nobody holds the lock, so nobody listens
+    let _ = std::fs::remove_file(&path);
+    match UnixListener::bind(&path) {
+        Ok(l) => {
+            l.set_nonblocking(true).ok();
+            (l, path, lock)
+        }
+        Err(e) => die(&format!("{}: {e}", path.display())),
+    }
 }
 
 static HEARTBEAT: AtomicU64 = AtomicU64::new(0);
@@ -192,7 +207,8 @@ fn watchdog(path: PathBuf) {
 
 fn main() {
     let o = parse_args();
-    let (listener, sock_path) = single_instance(&o);
+    // _lock: held until exit, see single_instance
+    let (listener, sock_path, _lock) = single_instance(&o);
     watchdog(sock_path.clone());
     let started = Instant::now();
     let hard_deadline = o.timeout.map(|t| started + Duration::from_secs_f64(t));

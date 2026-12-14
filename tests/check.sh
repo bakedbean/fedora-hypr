@@ -286,8 +286,9 @@ check jq -e '{"eDP-1": [1600, 1000], "DP-2": [1440, 2560]} as $s | all(.[]; .mon
 # no compositor: it exits 2 (fh-window-overview then falls back to Walker); --close with nothing open is a no-op
 check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview; test $? -eq 2'
 check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview --close'
-# a running overview is closed by the next invocation: a stand-in listener on its socket gets "close"
-check bash -c 'rt=$(mktemp -d); export XDG_RUNTIME_DIR=$rt HYPRLAND_INSTANCE_SIGNATURE=t; s=$rt/fedora-hypr-overview-t.sock; timeout 5 python3 -c "import socket,sys; l=socket.socket(socket.AF_UNIX); l.bind(sys.argv[1]); l.listen(); c,_=l.accept(); sys.exit(0 if c.recv(16).startswith(b\"close\") else 1)" $s & sleep 0.5; timeout 5 fedora-hypr-overview && wait $!'
+# a running overview is closed by the next invocation: a stand-in that holds the instance lock and
+# listens on the socket gets "close" (and keeps its socket: only the lock holder may unlink it)
+check bash -c 'rt=$(mktemp -d); export XDG_RUNTIME_DIR=$rt HYPRLAND_INSTANCE_SIGNATURE=t; s=$rt/fedora-hypr-overview-t.sock; timeout 5 python3 -c "import fcntl,os,socket,sys; f=open(sys.argv[1][:-5]+\".lock\",\"w\"); fcntl.flock(f,fcntl.LOCK_EX); l=socket.socket(socket.AF_UNIX); l.bind(sys.argv[1]); l.listen(); c,_=l.accept(); sys.exit(0 if c.recv(16).startswith(b\"close\") and os.path.exists(sys.argv[1]) else 1)" $s & sleep 0.5; timeout 5 fedora-hypr-overview && wait $!'
 # Session env via uwsm's shell preloader (/usr/share/uwsm/env, found through XDG_DATA_DIRS):
 # ~/.local/bin on PATH for Waybar's custom modules, DOCKER_HOST with a real runtime dir.
 # environment.d must NOT carry either: it cannot expand $HOME/${XDG_RUNTIME_DIR}.
