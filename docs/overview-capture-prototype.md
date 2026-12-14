@@ -41,7 +41,7 @@ after a 2 s warm-up. Hyprland's GPU figure is i915 render-engine busy time from
 Stack: `wayland-client` 0.31, `wayland-protocols` (staging) for the ext protocols,
 `wayland-protocols-wlr` for layer-shell, and `wayland-scanner` for `hyprland-toplevel-export-v1.xml`
 (vendored from hyprland-protocols). libgbm is `dlopen`ed (the host has `libgbm.so.1` but no gbm-devel)
-to allocate dmabufs. About 1,100 lines.
+to allocate dmabufs. About 1,300 lines.
 
 ## Which protocols worked
 
