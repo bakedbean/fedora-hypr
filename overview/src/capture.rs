@@ -30,7 +30,7 @@ use wayland_protocols::ext::image_copy_capture::v1::client::{
 };
 use wayland_protocols::wp::linux_dmabuf::zv1::client::zwp_linux_buffer_params_v1;
 
-use crate::app::{App, BufState, CapBuf, Phase, Tile, HOVER_GROW_MAX, HOVER_SCALE, IDLE_CAPTURE, TILE_BUFS};
+use crate::app::{App, BufState, CapBuf, Phase, Tile, Win, HOVER_GROW_MAX, HOVER_SCALE, IDLE_CAPTURE, TILE_BUFS};
 use crate::{egl, gbm};
 
 const ARGB8888: u32 = 0x3432_5241; // 'AR24'
@@ -50,6 +50,33 @@ pub fn fence_done(fd: &OwnedFd) -> bool {
     match rustix::event::poll(&mut p, Some(&zero)) {
         Ok(_) => !p[0].revents().is_empty(),
         Err(_) => true,
+    }
+}
+
+/// When window `w` may next be captured, or None if it is not waiting for the
+/// clock (gone, given up, no session or monitor, a capture or our read in
+/// flight, or closing with a preview already shown). The main loop sleeps
+/// until the earliest of these, so anything that can never be requested must
+/// be None here, or it would wake the loop at once forever.
+pub fn capture_at(w: &Win, has_session: bool, selected: bool, closing: bool, now: Instant) -> Option<Instant> {
+    if w.gone || w.cap_dead || !w.cap_ready || !has_session || w.frame.is_some() || w.out.is_none() {
+        return None;
+    }
+    if !matches!(w.buf_state, BufState::Free) {
+        return None;
+    }
+    if closing && w.tile.as_ref().is_some_and(|t| t.has_content) {
+        return None;
+    }
+    let interval = if selected { Duration::ZERO } else { IDLE_CAPTURE };
+    let t = w.last_req.map(|l| l + interval);
+    match (t, w.retry_at) {
+        (Some(a), Some(b)) => Some(a.max(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        // never captured: due now (the caller's `now`: a fresh Instant would
+        // be later than it, and never due)
+        (None, None) => Some(now),
     }
 }
 
@@ -100,45 +127,21 @@ impl App {
         x >= m.x + m.w || y >= m.y + m.h || x + ww <= m.x || y + wh <= m.y
     }
 
-    fn capture_due(&self, wi: usize, now: Instant) -> bool {
+    fn capture_at(&self, wi: usize, now: Instant) -> Option<Instant> {
         let w = &self.wins[wi];
-        if w.gone || w.cap_dead || !w.cap_ready || w.session.is_none() || w.frame.is_some() || w.out.is_none() {
-            return false;
-        }
-        if !matches!(w.buf_state, BufState::Free) {
-            return false;
-        }
-        if w.retry_at.is_some_and(|r| now < r) {
-            return false;
-        }
-        if self.phase == Phase::Closing && w.tile.as_ref().is_some_and(|t| t.has_content) {
-            return false;
-        }
-        let interval = if self.sel == Some(wi) { Duration::ZERO } else { IDLE_CAPTURE };
-        w.last_req.is_none_or(|l| now >= l + interval)
+        capture_at(w, w.session.is_some(), self.sel == Some(wi), self.phase == Phase::Closing, now)
     }
 
-    /// The next time a capture becomes due by the clock alone.
+    /// The next time a capture becomes due (None: nothing will by the clock alone).
     pub fn next_capture_at(&self) -> Option<Instant> {
-        self.wins
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| !w.gone && w.cap_ready && w.frame.is_none() && matches!(w.buf_state, BufState::Free))
-            .filter_map(|(i, w)| {
-                let interval = if self.sel == Some(i) { Duration::ZERO } else { IDLE_CAPTURE };
-                let t = w.last_req.map(|l| l + interval);
-                match (t, w.retry_at) {
-                    (Some(a), Some(b)) => Some(a.max(b)),
-                    (a, b) => a.or(b),
-                }
-            })
-            .min()
+        let now = Instant::now();
+        (0..self.wins.len()).filter_map(|wi| self.capture_at(wi, now)).min()
     }
 
     pub fn request_due(&mut self) {
         let now = Instant::now();
         for wi in 0..self.wins.len() {
-            if self.capture_due(wi, now) {
+            if self.capture_at(wi, now).is_some_and(|t| now >= t) {
                 self.request(wi, now);
             }
         }
@@ -160,16 +163,20 @@ impl App {
         if w == 0 || h == 0 {
             return Err("no capture size".into());
         }
-        let Some((fourcc, offered)) = self.wins[wi]
-            .cap_dma
+        // XR24 first (no alpha to blend), AR24 otherwise: the first format with a
+        // modifier both sides support
+        let offers: Vec<(u32, Vec<u64>)> = [XRGB8888, ARGB8888]
             .iter()
-            .find(|(f, _)| *f == XRGB8888)
-            .or_else(|| self.wins[wi].cap_dma.iter().find(|(f, _)| *f == ARGB8888))
-            .cloned()
-        else {
+            .filter_map(|f| self.wins[wi].cap_dma.iter().find(|(o, _)| o == f).cloned())
+            .collect();
+        if offers.is_empty() {
             return Err("no XR24/AR24 dmabuf format offered".into());
-        };
-        let mods = self.usable_mods(fourcc, &offered);
+        }
+        let (fourcc, mods) = offers
+            .iter()
+            .map(|(f, offered)| (*f, self.usable_mods(*f, offered)))
+            .find(|(_, m)| !m.is_empty())
+            .unwrap_or((offers[0].0, vec![]));
         if let Some(b) = &self.wins[wi].buf {
             if (b.w, b.h, b.fourcc) == (w, h, fourcc) && mods.contains(&b.modifier) {
                 return Ok(());
@@ -485,5 +492,62 @@ impl Dispatch<ExtImageCopyCaptureFrameV1, usize> for App {
             }
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::hypr;
+
+    fn win() -> Win {
+        let mut w = Win::new(hypr::Window {
+            addr: 1,
+            stable_id: "1".into(),
+            class: "c".into(),
+            title: "t".into(),
+            workspace: "1".into(),
+            monitor: "m".into(),
+            at: (0, 0),
+            size: (100, 100),
+            focus_history: 0,
+            hidden: false,
+        });
+        w.out = Some(0);
+        w.cap_ready = true;
+        w
+    }
+
+    #[test]
+    fn ineligible_windows_never_set_a_wakeup() {
+        let past = Instant::now() - Duration::from_secs(5);
+        let mut w = win();
+        w.last_req = Some(past);
+        w.retry_at = Some(past);
+        assert!(capture_at(&w, true, false, false, Instant::now()).is_some());
+        // gave up after repeated failures: its old deadline must not count
+        w.cap_dead = true;
+        assert_eq!(capture_at(&w, true, false, false, Instant::now()), None);
+        w.cap_dead = false;
+        assert_eq!(capture_at(&w, false, false, false, Instant::now()), None, "no session");
+        w.gone = true;
+        assert_eq!(capture_at(&w, true, false, false, Instant::now()), None);
+    }
+
+    #[test]
+    fn a_window_never_captured_is_due_now() {
+        let now = Instant::now();
+        assert_eq!(capture_at(&win(), true, false, false, now), Some(now));
+    }
+
+    #[test]
+    fn selected_runs_free_and_retries_wait() {
+        let now = Instant::now();
+        let mut w = win();
+        w.last_req = Some(now);
+        assert_eq!(capture_at(&w, true, true, false, now), Some(now));
+        assert_eq!(capture_at(&w, true, false, false, Instant::now()), Some(now + IDLE_CAPTURE));
+        w.retry_at = Some(now + Duration::from_secs(1));
+        assert_eq!(capture_at(&w, true, true, false, now), Some(now + Duration::from_secs(1)));
     }
 }
