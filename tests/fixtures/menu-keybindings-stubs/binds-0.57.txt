@@ -1,0 +1,54 @@
+bind
+	flags: locked, repeat
+	modmask: 0
+	submap: 
+	key: XF86AudioRaiseVolume
+	keycode: 0
+	catchall: false
+	description: Volume up
+	dispatcher: HL.Dispatcher(exec_cmd)
+	arg: 7
+
+bind
+	flags: 
+	modmask: 64
+	submap: 
+	key: C
+	keycode: 0
+	catchall: false
+	description: Universal copy
+	dispatcher: function: 0x562851a6f4f0
+	arg: 48
+
+bind
+	flags: locked
+	modmask: 0
+	submap: 
+	key: switch:on:Lid Switch
+	keycode: 0
+	catchall: false
+	description: 
+	dispatcher: HL.Dispatcher(exec_cmd)
+	arg: 272
+
+bind
+	flags: locked
+	modmask: 0
+	submap: 
+	key: switch:off:Lid Switch
+	keycode: 0
+	catchall: false
+	description: 
+	dispatcher: HL.Dispatcher(exec_cmd)
+	arg: 275
+
+bind
+	flags: 
+	modmask: 64
+	submap: 
+	key: RETURN
+	keycode: 0
+	catchall: false
+	description: Terminal
+	dispatcher: HL.Dispatcher(exec_cmd)
+	arg: 14

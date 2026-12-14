@@ -191,11 +191,25 @@ check grep -Eq '^-?auth +optional +pam_gnome_keyring.so' /etc/pam.d/greetd
 check grep -Eq '^-?session +optional +pam_gnome_keyring.so auto_start' /etc/pam.d/greetd
 check test -f /usr/lib64/security/pam_gnome_keyring.so
 check grep -q -- '--dmenu --maxheight "$menu_height" --minheight "$menu_height"' /usr/bin/fh-menu-keybindings
-# Lua binds report dispatcher __lua in `hyprctl binds`; the menu recovers them by evaluating
-# hyprland.lua with the standalone interpreter (its Lua harness must keep working)
+# `hyprctl binds` does not say what a Lua bind runs (0.57: `HL.Dispatcher(exec_cmd)` + an opaque
+# arg); the menu recovers it by evaluating hyprland.lua with the standalone interpreter
 check command -v lua
 check bash -c 'grep -q "command -v lua" /usr/bin/fh-menu-keybindings && grep -q "__fh_dispatcher" /usr/bin/fh-menu-keybindings'
-# its cache is keyed on the Lua sources too: `hyprctl binds` shows only __lua for a command change
+# ...behaviourally, against 0.57's real output: picking "Terminal" runs its command, not
+# `dispatch HL.Dispatcher(exec_cmd) 14`; description-less Lua binds (lid switch) stay hidden
+menu_keys() {  # menu_keys <description to pick> [--print]; prints the menu (--print) or what it dispatched
+  local t; t=$(mktemp -d); mkdir -p "$t/h" "$t/rt"; cp -r /etc/skel/. "$t/h"; : >"$t/dispatch"
+  env PATH=/tests/fixtures/menu-keybindings-stubs:$PATH HOME="$t/h" XDG_RUNTIME_DIR="$t/rt" \
+    XDG_CACHE_HOME="$t/cache" STUB_DIR="$t" PICK="$1" fh-menu-keybindings ${2:+"$2"} && cat "$t/dispatch"
+}
+menu_runs_terminal() { menu_keys Terminal | grep -qF 'hl.dsp.exec_cmd("uwsm-app -- alacritty'; }
+menu_lists_lua_binds() {
+  local out; out=$(menu_keys - --print) || return 1
+  grep -q '→ Volume up$' <<<"$out" && ! grep -qE 'Lid Switch|HL\.Dispatcher|function: 0x' <<<"$out"
+}
+check menu_runs_terminal
+check menu_lists_lua_binds
+# its cache is keyed on the Lua sources too: `hyprctl binds` names no command, so a command-only edit
 check grep -qF '"$HOME"/.config/hypr/*.lua' /usr/bin/fh-menu-keybindings
 check grep -q 'FH_PATH:=/usr/share/fedora-hypr' /usr/bin/fh-hyprland-toggle
 check bash -c 'grep -q fh-theme-set-gnome /usr/bin/fh-theme-set && grep -q fh-restart-btop /usr/bin/fh-theme-set'
