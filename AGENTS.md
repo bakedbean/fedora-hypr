@@ -21,7 +21,7 @@ were overridden during implementation — the code and this file win where they 
 ## Layout (what lives where and why)
 
 ```
-Containerfile              stage rust-build (wsx, waybar-docker) → FROM ghcr.io/ublue-os/base-main:44@sha256:…; COPY build/ /ctx → packages → COPY --from=rust-build → COPY plymouth → initramfs → COPY system/ → services → lint
+Containerfile              stage rust-build (wsx, waybar-docker, fedora-hypr-overview) → FROM ghcr.io/ublue-os/base-main:44@sha256:…; COPY build/ /ctx → packages → COPY --from=rust-build → COPY plymouth → initramfs → COPY system/ → services → lint
                            both FROMs are digest-pinned (see "Updates"); tools/bump-base.sh / `make bump-base` re-pins
 build/10-packages.sh       dnf install from build/packages/{fedora,copr}.txt; COPRs from build/repos/*.repo
 build/12-tether.sh         dnf install of the pinned tether RPM from the tether-fetch stage (own layer)
@@ -30,6 +30,7 @@ build/20-services.sh       systemctl enable/disable, authselect, cleanup; COPR r
 system/                    copied verbatim onto / in the image
   usr/bin/fh-*             ~100 helper scripts (menu, theme, capture, toggles, launchers, first-boot, update-check, screensaver)
   usr/bin/{wsx,waybar-docker}  Rust binaries from the rust-build stage (author's Waybar modules)
+  usr/bin/fedora-hypr-overview  the window overview, built from overview/ (see "Window overview")
   etc/environment.d/50-fedora-hypr.conf  FH_PATH only (environment.d cannot expand $HOME/${XDG_RUNTIME_DIR})
   usr/share/uwsm/env       session env sourced by uwsm's sh preloader: ~/.local/bin on PATH, DOCKER_HOST (podman socket)
   usr/share/fedora-hypr/
@@ -55,6 +56,8 @@ system/                    copied verbatim onto / in the image
   usr/share/plymouth/themes/hypedora/   boot splash (script-module Plymouth theme, HYPEDORA wordmark); selected by etc/plymouth/plymouthd.conf
   usr/lib/bootc/kargs.d/10-fedora-hypr.toml   kernel args "quiet splash" (bootc applies at install, reconciles on upgrade)
   usr/share/glib-2.0/schemas/10-fedora-hypr.gschema.override   system-wide GSettings defaults (Nautilus/GTK show hidden files); compiled in 20-services.sh
+overview/                  Rust crate: the live window overview (fedora-hypr-overview); unit tests run in the build
+tools/overview-proto/      the throwaway capture prototype it grew from (not built; docs/overview-capture-prototype.md)
 tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
                            migrates tests/fixtures/legacy-hypr (an old .conf account) end to end
@@ -418,6 +421,49 @@ also carries a pre-seeded copy so a freshly created account has it before first 
 across if it differs from that install's stock `~/.local/share/omarchy/logo.txt` — i.e. they
 customised it — otherwise it leaves fedora-hypr's HYPEDORA default in place.
 
+## Window overview
+
+`fh-window-overview` (three-finger swipe up, `SUPER + CTRL + UP`) runs `fedora-hypr-overview`, built from
+the `overview/` crate: every window on every workspace with **live** previews, Mission-Control style. Each
+monitor gets a full-screen layer surface (OVERLAY, namespace `fedora-hypr-overview`, `no_anim` layer rule in
+`default/hypr/apps/overview.lua`) showing that monitor's workspaces as labelled panels (numbered, then
+named, then special), each window a tile. Click/Enter/Space focuses the window (Hyprland switches to its
+workspace); arrows, `hjkl` and Tab move the selection, across monitors too; middle click, the close button
+on the hovered tile, `q` or Delete close a window; Esc or a click outside closes. Running it again closes it
+(a unix socket per Hyprland instance in `$XDG_RUNTIME_DIR`), so both bindings toggle; the three-finger swipe
+down runs `--close`. If it cannot start at all (exit 2: no Wayland/EGL/layer shell) the wrapper falls back to
+`walker -m windows`.
+
+Modules: `hypr.rs` (hyprctl JSON → monitors/workspaces/windows; focus and close via the Lua dispatcher with
+the legacy fallback), `scene.rs` + `layout.rs` (pure: sections per monitor, one tile height for all, found by
+binary search; `--dump-layout DIR` prints it for hyprctl JSON fixtures), `capture.rs` (ext_image_copy_capture
+→ dmabuf → EGL downscale), `render.rs` (one frame per overlay), `app.rs` (Wayland state, input, animation),
+`egl.rs`/`gbm.rs` (dlopen'd bindings lifted from the prototype), `text.rs` (fontdue + `fc-match`'s bold sans;
+theme colours from `~/.config/fedora-hypr/current/theme/colors.toml`).
+
+Every capture rule comes from the prototype report; don't relax one without re-measuring:
+- ext_image_copy_capture of the ext_foreign_toplevel whose identifier is the client's `stableId` (exact), into
+  dmabufs whose modifier is in the compositor's offer **and** EGL's sampling list, never INVALID. Never shm.
+- **One buffer per window at its exact capture size**, not the prototype's shared pool of views: on amdgpu a
+  smaller view of a tiled buffer fails to import (`EGL_BAD_ALLOC`). Costs ~10–17 MB of GPU memory per window
+  while open (130 MB for 18 windows on the Framework 12); a pool keyed by exact size is the next step if that
+  matters.
+- A buffer is captured into again only after **our own fence** on its read signals (implicit sync was shown on
+  i915, not on amdgpu); a tile flips to its new texture when its downscale's fence signals, and a texture is
+  rewritten only after the frame that sampled it finished.
+- **Kick**: every capture request commits the overlay of the window's monitor (1 px damage). Hyprland serves a
+  pending capture at that monitor's next repaint and schedules none itself; this is why there is an overlay
+  on every monitor. A monitor that is DPMS-off never repaints, so its windows get no previews.
+- Unselected tiles capture at 8/s, the selected one as fast as it comes; without animation an overlay commits
+  at most every 40 ms and damages only changed tiles (Hyprland's cost follows our commits). Measured on the
+  Framework 12, three windows: Hyprland ~5 % of a core while open.
+
+Safety, because the overlay takes the keyboard exclusively: Esc, a click outside, the toggle, layer `closed`,
+a 120 s idle timeout (`--idle`), and a watchdog thread that exits if the main loop stalls for 4 s. Test runs
+on a live desktop: always `--timeout N`. `-v` logs buffers and per-window capture rates at exit.
+Not handled in v1: windows opened while it is open (they appear next time), title changes, the
+hyprland_toplevel_export fallback protocol (Hyprland 0.57 has the ext ones), key repeat.
+
 ## Package sourcing
 
 Hyprland is **not in Fedora repos** (retired since F43 after a hyprutils SONAME break).
@@ -440,7 +486,8 @@ Sources, all pinned in `build/repos/*.repo` with `includepkgs`:
 - `whelanh/omarchy` — hyprland-preview-share-picker
 - `scottames/ghostty` — ghostty (the COPR Ghostty's own install docs point to; gtk4-layer-shell comes from Fedora)
 - `pkgs.tailscale.com` (Tailscale's own stable repo, not a COPR) — tailscale; `tailscaled.service` is enabled, log in with `sudo tailscale up`
-Rust binaries not packaged anywhere (`wsx`, `waybar-docker`) are built in the `rust-build` stage of the
+The window overview is this repo's own crate (`overview/`), built and unit-tested in the same stage in a
+layer of its own (see "Window overview"). Rust binaries not packaged anywhere (`wsx`, `waybar-docker`) are built in the `rust-build` stage of the
 Containerfile (`registry.fedoraproject.org/fedora:44` + cargo; rustc 1.98 there, wsx needs ≥1.88). wsx is
 pinned to a release of github.com/bakedbean/workspacex: `ARG WSX_VERSION` (the tag minus `v`) and `ARG WSX_REF`
 (the commit it pointed at), pinned rather than tracking main so the layer cache keys on it and each image holds
@@ -747,8 +794,6 @@ with every plugin disabled, and that CSS only pairs with the image config; it in
 (registered at runtime); nothing supervises the daemon, so it needed session-aware detection (the socket is
 per `HYPRLAND_INSTANCE_SIGNATURE`) and restart-on-use; after an in-place config/CSS reload the launcher stops
 mapping and Esc is lost until the daemon restarts. The result — workspaces as small fixed tiles, each window
-an icon + title, no live previews, no animation — was judged not worth it over Walker's list, which stays the
-overview (`fh-window-overview`). The only thing that would close the gap to macOS Mission Control is live
-previews, i.e. a compositor plugin such as hyprexpo (official hyprland-plugins); untested, and it picks a
-workspace rather than a window, and plugins must be built against the exact Hyprland version — fragile with
-the unpinned lionheartp COPR on bootc.
+an icon + title, no live previews, no animation — was judged not worth it over Walker's list. Live previews
+then turned out to be possible from a plain client, no compositor plugin (`tools/overview-proto/`,
+docs/overview-capture-prototype.md), and that is what replaced Walker's list: see "Window overview".
