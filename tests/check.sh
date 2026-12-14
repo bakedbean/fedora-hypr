@@ -61,6 +61,14 @@ check test "$(systemctl is-enabled sshd 2>/dev/null)" = disabled
 check test -f /usr/lib/systemd/system-preset/05-fedora-hypr.preset
 check grep -q '^disable sshd.service' /usr/lib/systemd/system-preset/05-fedora-hypr.preset
 check grep -q '^disable getty@tty1.service' /usr/lib/systemd/system-preset/05-fedora-hypr.preset
+# grub-boot-success.timer fails on every login (grub2-set-bootflag can't write bootc's read-only /boot):
+# off for every user, no enablement symlink left in /etc for bootc's merge to keep, and our user
+# preset beats 90-default-user's "enable" (a preset run must leave it disabled; this container is throwaway)
+check test ! -e /etc/systemd/user/timers.target.wants/grub-boot-success.timer
+check test ! -L /etc/systemd/user/timers.target.wants/grub-boot-success.timer
+check test "$(systemctl --global is-enabled grub-boot-success.timer 2>/dev/null)" = disabled
+check grep -q '^disable grub-boot-success.timer' /usr/lib/systemd/user-preset/05-fedora-hypr.preset
+check bash -c 'systemctl --global preset grub-boot-success.timer >/dev/null 2>&1; test "$(systemctl --global is-enabled grub-boot-success.timer 2>/dev/null)" = disabled'
 # power key opens the system menu (Hyprland XF86PowerOff bind), not an instant logind poweroff;
 # the last HandlePowerKey in the merged config wins, so no later drop-in may override ours
 check bash -c 'systemd-analyze cat-config systemd/logind.conf | grep -E "^HandlePowerKey=" | tail -1 | grep -qx HandlePowerKey=ignore'
