@@ -105,6 +105,7 @@ fns! {
     eglQueryDmaBufModifiersEXT: fn(Ptr, i32, i32, *mut u64, *mut u32, *mut i32) -> u32;
     eglCreateSyncKHR: fn(Ptr, u32, *const i32) -> Ptr;
     eglDupNativeFenceFDANDROID: fn(Ptr, Ptr) -> i32;
+    eglWaitSyncKHR: fn(Ptr, Ptr, i32) -> i32;
     eglDestroySyncKHR: fn(Ptr, Ptr) -> u32;
     wl_egl_window_create: fn(Ptr, i32, i32) -> Ptr;
     wl_egl_window_resize: fn(Ptr, i32, i32, i32, i32);
@@ -269,6 +270,7 @@ impl Egl {
         for need in [
             "EGL_EXT_image_dma_buf_import_modifiers",
             "EGL_ANDROID_native_fence_sync",
+            "EGL_KHR_wait_sync",
             "EGL_KHR_surfaceless_context",
             "EGL_KHR_swap_buffers_with_damage",
         ] {
@@ -673,10 +675,11 @@ impl Egl {
         }
     }
 
-    /// A sync_file fd that signals once everything submitted so far has
-    /// executed on the GPU (flushes). Poll it for POLLIN.
-    pub fn fence(&self) -> Result<OwnedFd, String> {
-        self.use_ctx(false);
+    /// A sync_file fd that signals once everything submitted so far in the copy
+    /// context (`window` = false) or the window context has executed on the GPU
+    /// (flushes). Poll it for POLLIN.
+    pub fn fence(&self, window: bool) -> Result<OwnedFd, String> {
+        self.use_ctx(window);
         unsafe {
             let f = &self.f;
             let a = [
@@ -696,6 +699,33 @@ impl Egl {
                 return Err(format!("eglDupNativeFenceFD: {:#x}", (f.eglGetError)()));
             }
             Ok(OwnedFd::from_raw_fd(fd))
+        }
+    }
+
+    /// Make the copy context's later GPU work wait (on the GPU, not the CPU) for
+    /// the sync_file `fd`, e.g. a window frame still sampling a tile texture.
+    pub fn gpu_wait(&self, fd: &OwnedFd) -> Result<(), String> {
+        self.use_ctx(false);
+        let dup = fd.try_clone().map_err(|e| e.to_string())?;
+        unsafe {
+            let f = &self.f;
+            // EGL takes ownership of the fd on success
+            let a = [
+                EGL_SYNC_NATIVE_FENCE_FD_ANDROID,
+                std::os::fd::IntoRawFd::into_raw_fd(dup),
+                EGL_NONE,
+            ];
+            let s = (f.eglCreateSyncKHR)(self.dpy, EGL_SYNC_NATIVE_FENCE_ANDROID, a.as_ptr());
+            if s.is_null() {
+                drop(OwnedFd::from_raw_fd(a[1]));
+                return Err(format!("eglCreateSync (import): {:#x}", (f.eglGetError)()));
+            }
+            let ok = (f.eglWaitSyncKHR)(self.dpy, s, 0);
+            (f.eglDestroySyncKHR)(self.dpy, s);
+            if ok == 0 {
+                return Err(format!("eglWaitSync: {:#x}", (f.eglGetError)()));
+            }
+            Ok(())
         }
     }
 }

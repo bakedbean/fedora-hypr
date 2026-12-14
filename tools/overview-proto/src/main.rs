@@ -18,6 +18,7 @@ use std::fs::File;
 use std::io::Write;
 use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::process::Command;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -142,6 +143,9 @@ struct Opts {
     rounds: bool,
     /// EGL mode: commit the overlay at most this often
     commit_fps: Option<f64>,
+    /// EGL mode: issue each downscale this many times (a deliberately slow GPU
+    /// read, to test whether the compositor waits for it)
+    read_load: u32,
 }
 
 fn usage() -> ! {
@@ -172,6 +176,8 @@ fn usage() -> ! {
          --rounds         EGL mode: capture in rounds of --pool windows, a round starting\n\
          \x20                only once the previous one is drawn (fewer compositor repaints)\n\
          --commit-fps N   EGL mode: commit the overlay at most N times per second\n\
+         --read-load N    EGL mode: draw each downscale N times (a slow GPU read; with\n\
+         \x20                --reuse flush it tests whether the compositor waits for it)\n\
          --one-context    EGL mode: downscale in the window surface's GL context instead of\n\
          \x20                a separate one (it then queues behind the overlay's own frames)\n\
          \x20                (--mod also applies to --proto ext: allocate only with that modifier)\n\
@@ -204,6 +210,7 @@ fn parse_opts() -> Opts {
         full_damage: false,
         rounds: false,
         commit_fps: None,
+        read_load: 1,
     };
     let mut it = std::env::args().skip(1);
     while let Some(a) = it.next() {
@@ -278,6 +285,13 @@ fn parse_opts() -> Opts {
             "--one-context" => o.one_context = true,
             "--full-damage" => o.full_damage = true,
             "--rounds" => o.rounds = true,
+            "--read-load" => {
+                o.read_load = it
+                    .next()
+                    .and_then(|s| s.parse().ok())
+                    .filter(|n: &u32| *n >= 1)
+                    .unwrap_or_else(|| usage())
+            }
             "--commit-fps" => {
                 o.commit_fps = Some(
                     it.next()
@@ -434,9 +448,10 @@ enum SlotState {
     Reading(OwnedFd),
 }
 
-/// EGL mode: a window's preview, double-buffered. Downscales go into the back
+/// EGL mode: a window's preview, triple-buffered. Downscales go into the next
 /// texture; it becomes the front (the one drawn) once the GPU finished them, so a
-/// frame never shows a half-written tile.
+/// frame never shows a half-written tile, and it is written only after the frame
+/// that last sampled it is done (`read_by`).
 const TILE_BUFS: usize = 3;
 struct Tile {
     tex: Vec<u32>,
@@ -444,8 +459,11 @@ struct Tile {
     w: i32,
     h: i32,
     front: usize,
-    /// downscales issued into the back so far; flip only on the latest one's fence
-    writes: u64,
+    /// the target's write count when this tile was created: flips of older writes
+    /// (into a replaced tile) are ignored
+    base: u64,
+    /// per texture: the last overlay frame that sampled it (its window-context fence)
+    read_by: Vec<Option<Rc<OwnedFd>>>,
 }
 
 #[derive(Default)]
@@ -461,6 +479,10 @@ struct GlStats {
     /// had not finished yet, i.e. the compositor wrote over it without waiting
     overwrites: u64,
     reuse_checks: u64,
+    /// poll() on a dmabuf or fence reported an error: the probe result is unknown
+    poll_errors: u64,
+    /// a downscale had to wait (on the GPU) for a frame still sampling its texture
+    tile_waits: u64,
     /// CPU time spent importing + issuing the downscale per capture
     draw_us: Vec<f64>,
     /// CPU time per overlay frame (draw + eglSwapBuffers)
@@ -515,6 +537,9 @@ struct Target {
     pos: (i32, i32),
     /// EGL mode: the preview texture (physical px)
     tile: Option<Tile>,
+    /// EGL mode: downscales issued for this window; a tile flips only on the
+    /// latest one's fence
+    writes: u64,
     /// EGL mode: the pool slot being captured into, and whether we queue for one
     slot: Option<usize>,
     waiting: bool,
@@ -1090,13 +1115,33 @@ impl App {
 
 // ---------------------------------------------------------------- EGL render mode
 
-fn poll_ready(fd: &OwnedFd, flags: rustix::event::PollFlags) -> bool {
+/// Non-blocking poll for `flags`: Some(true) = set, Some(false) = not (yet),
+/// None = poll failed or reported an error/hangup instead.
+fn poll_state(fd: &OwnedFd, flags: rustix::event::PollFlags) -> Option<bool> {
+    use rustix::event::PollFlags as F;
     let mut p = [rustix::event::PollFd::new(fd, flags)];
     let zero = rustix::event::Timespec {
         tv_sec: 0,
         tv_nsec: 0,
     };
-    rustix::event::poll(&mut p, Some(&zero)).unwrap_or(0) > 0
+    rustix::event::poll(&mut p, Some(&zero)).ok()?;
+    let r = p[0].revents();
+    if r.intersects(F::ERR | F::HUP | F::NVAL) {
+        return None;
+    }
+    Some(r.contains(flags))
+}
+
+/// A sync_file has signalled. An error state counts as signalled (a sync_file
+/// reports a failed fence as signalled with an error), and is counted.
+fn fence_done(fd: &OwnedFd, errors: &mut u64) -> bool {
+    match poll_state(fd, rustix::event::PollFlags::IN) {
+        Some(d) => d,
+        None => {
+            *errors += 1;
+            true
+        }
+    }
 }
 
 impl App {
@@ -1214,6 +1259,22 @@ impl App {
         if !g.egl.swap(damage.as_deref()) {
             self.exit = Some("eglSwapBuffers failed");
         }
+        // remember which frame sampled each front texture, so a downscale never
+        // overwrites one before that frame is done with it
+        match g.egl.fence(true) {
+            Ok(f) => {
+                let f = Rc::new(f);
+                for t in self.targets.iter_mut() {
+                    if let Some(tl) = t.tile.as_mut() {
+                        tl.read_by[tl.front] = Some(Rc::clone(&f));
+                    }
+                }
+            }
+            Err(e) => {
+                eprintln!("{e}");
+                self.exit = Some("frame fence failed");
+            }
+        }
         g.st.frame_us.push(t0.elapsed().as_secs_f64() * 1e6);
         g.st.commits += 1;
     }
@@ -1283,7 +1344,10 @@ impl App {
         let g = self.gl.as_mut().unwrap();
         let free =
             |s: &Slot| matches!(s.state, SlotState::Free) && (!per_window || s.owner == Some(ti));
-        let fits = |s: &Slot| s.fourcc == fourcc && s.w >= w && s.h >= h;
+        // a slot fits if it can hold this capture in a format and modifier this
+        // session (still) accepts and EGL imports
+        let fits =
+            |s: &Slot| s.fourcc == fourcc && s.w >= w && s.h >= h && mods.contains(&s.bo.modifier);
         // rounds: a round in progress (any slot busy, or a waiter queued ahead of us
         // that a free slot has not been handed to yet) means: queue for the next one
         let in_round = self.o.rounds
@@ -1292,7 +1356,11 @@ impl App {
             && (g.pool.iter().any(|s| !matches!(s.state, SlotState::Free))
                 || !g.waiters.is_empty());
         let si = (0..g.pool.len())
-            .find(|&i| free(&g.pool[i]) && g.pool[i].views.iter().any(|v| (v.w, v.h) == (w, h)))
+            .find(|&i| {
+                free(&g.pool[i])
+                    && fits(&g.pool[i])
+                    && g.pool[i].views.iter().any(|v| (v.w, v.h) == (w, h))
+            })
             .or_else(|| (0..g.pool.len()).find(|&i| free(&g.pool[i]) && fits(&g.pool[i])))
             .or_else(|| (0..g.pool.len()).find(|&i| free(&g.pool[i])));
         let room = if per_window {
@@ -1350,6 +1418,10 @@ impl App {
             };
             match si {
                 Some(i) => {
+                    // the old slot is Free, so the compositor is not writing it. With
+                    // --reuse flush our last read of it may still be running: GL defers
+                    // deleting a texture/EGLImage in use, and the kernel keeps the
+                    // buffer object alive while a submitted batch references it
                     let old = std::mem::replace(&mut g.pool[i], slot);
                     for v in old.views {
                         v.wl.destroy();
@@ -1441,6 +1513,7 @@ impl App {
         let box_filter = self.o.box_filter;
         let verbose = self.o.verbose;
         let early_reuse = self.o.reuse_flush;
+        let read_load = self.o.read_load;
         let g = self.gl.as_mut().unwrap();
         let t = &mut self.targets[ti];
         let SlotState::Capture(owner, vi) = g.pool[si].state else {
@@ -1451,14 +1524,18 @@ impl App {
         g.st.readies += 1;
         if let Some(prev) = g.pool[si].last_read.take() {
             g.st.reuse_checks += 1;
-            if !poll_ready(&prev, rustix::event::PollFlags::IN) {
-                g.st.overwrites += 1;
+            match poll_state(&prev, rustix::event::PollFlags::IN) {
+                Some(true) => {}
+                Some(false) => g.st.overwrites += 1,
+                None => g.st.poll_errors += 1,
             }
         }
-        // has the compositor's write to the dmabuf finished? (POLLIN = no pending
-        // write fence in its reservation object). Implicit sync covers it if not.
-        if !poll_ready(&g.pool[si].bo.planes[0].fd, rustix::event::PollFlags::IN) {
-            g.st.write_pending += 1;
+        // does the dmabuf still carry an unsignalled write (exclusive) fence? POLLIN
+        // set = none. Implicit sync would order our read after it anyway.
+        match poll_state(&g.pool[si].bo.planes[0].fd, rustix::event::PollFlags::IN) {
+            Some(true) => {}
+            Some(false) => g.st.write_pending += 1,
+            None => g.st.poll_errors += 1,
         }
         if t.tile.as_ref().is_some_and(|tl| (tl.w, tl.h) != (tw, th)) {
             let tl = t.tile.take().unwrap();
@@ -1478,7 +1555,8 @@ impl App {
                         w: tw,
                         h: th,
                         front: 0,
-                        writes: 0,
+                        base: t.writes,
+                        read_by: vec![None; TILE_BUFS],
                     })
                 }
                 Err(e) => {
@@ -1503,11 +1581,25 @@ impl App {
             );
         }
         let tl = t.tile.as_mut().unwrap();
-        tl.writes += 1;
-        let fbo = tl.fbo[(tl.front + 1) % TILE_BUFS];
-        g.egl
-            .downscale(v.tex, v.w, v.h, fbo, tw, th, taps, t.y_invert);
-        let fd = match g.egl.fence() {
+        t.writes += 1;
+        let back = (tl.front + 1) % TILE_BUFS;
+        // an overlay frame may still be sampling this texture (it was the front two
+        // flips ago): make the copy context's GPU queue wait for that frame first
+        if let Some(f) = tl.read_by[back].take() {
+            if !fence_done(&f, &mut g.st.poll_errors) {
+                g.st.tile_waits += 1;
+                if let Err(e) = g.egl.gpu_wait(&f) {
+                    eprintln!("{e}");
+                    self.exit = Some("gpu wait failed");
+                    return;
+                }
+            }
+        }
+        for _ in 0..read_load {
+            g.egl
+                .downscale(v.tex, v.w, v.h, tl.fbo[back], tw, th, taps, t.y_invert);
+        }
+        let fd = match g.egl.fence(false) {
             Ok(fd) => fd,
             Err(e) => {
                 eprintln!("{e}");
@@ -1515,10 +1607,14 @@ impl App {
                 return;
             }
         };
-        // is our read now in the dmabuf's reservation object (POLLOUT = no fence of
-        // any kind pending)? Then a compositor honouring implicit sync waits for it.
-        if !poll_ready(&g.pool[si].bo.planes[0].fd, rustix::event::PollFlags::OUT) {
-            g.st.read_visible += 1;
+        // does the dmabuf now carry an unsignalled fence (POLLOUT unset = some fence
+        // pending)? No write was pending a moment ago and the compositor is not
+        // capturing into this buffer, so that fence is our read: a compositor
+        // honouring implicit sync must wait for it before writing again.
+        match poll_state(&g.pool[si].bo.planes[0].fd, rustix::event::PollFlags::OUT) {
+            Some(true) => {}
+            Some(false) => g.st.read_visible += 1,
+            None => g.st.poll_errors += 1,
         }
         let flip_fd = match fd.try_clone() {
             Ok(f) => f,
@@ -1528,7 +1624,7 @@ impl App {
                 return;
             }
         };
-        g.flips.push((flip_fd, ti, tl.writes, t0));
+        g.flips.push((flip_fd, ti, t.writes, t0));
         g.pool[si].state = if early_reuse {
             // reusable right away: the next capture into it must not start writing
             // before this read finished; checked at that capture's ready
@@ -1551,18 +1647,22 @@ impl App {
         let targets = &mut self.targets;
         let scale = g.scale;
         let ph = |v: i32| (v as f64 * scale).round() as i32;
+        let errors = &mut g.st.poll_errors;
+        let fence_ms = &mut g.st.fence_ms;
+        let (dirty, damage) = (&mut g.dirty, &mut g.damage);
         g.flips.retain(|(fd, ti, n, t0)| {
-            if !poll_ready(fd, rustix::event::PollFlags::IN) {
+            if !fence_done(fd, errors) {
                 return true;
             }
-            g.st.fence_ms.push(t0.elapsed().as_secs_f64() * 1e3);
+            fence_ms.push(t0.elapsed().as_secs_f64() * 1e3);
             let pos = targets[*ti].pos;
+            let latest = targets[*ti].writes == *n;
             if let Some(tl) = targets[*ti].tile.as_mut() {
-                if tl.writes == *n {
+                if latest && *n > tl.base {
                     tl.front = (tl.front + 1) % TILE_BUFS;
-                    g.dirty = true;
+                    *dirty = true;
                     let (x, y) = (ph(pos.0), ph(pos.1));
-                    if let Some(d) = g.damage.as_mut() {
+                    if let Some(d) = damage.as_mut() {
                         d.push((x, y, tl.w, tl.h));
                     }
                 }
@@ -1571,15 +1671,18 @@ impl App {
         });
         for s in g.pool.iter_mut() {
             if let SlotState::Reading(fd) = &s.state {
-                if poll_ready(fd, rustix::event::PollFlags::IN) {
+                if fence_done(fd, &mut g.st.poll_errors) {
                     s.state = SlotState::Free;
                 }
             }
         }
         self.egl_render(qh);
         let g = self.gl.as_mut().unwrap();
-        if !g.pool.iter().any(|s| matches!(s.state, SlotState::Free))
-            && (self.o.pool == 0 || g.pool.len() >= self.o.pool)
+        // nothing to hand out: no free slot and no room for another. With --pool 0
+        // a waiter may be a window that has no slot of its own yet, so always look.
+        if self.o.pool != 0
+            && g.pool.len() >= self.o.pool
+            && !g.pool.iter().any(|s| matches!(s.state, SlotState::Free))
         {
             return;
         }
@@ -2107,6 +2210,7 @@ fn main() {
                 dest: (1, 1),
                 pos: (0, 0),
                 tile: None,
+                writes: 0,
                 slot: None,
                 waiting: false,
                 bufs: vec![],
@@ -2352,7 +2456,7 @@ fn main() {
         );
         println!(
             "egl: write fence still pending at ready {}/{}; our read in the dmabuf's fences after flush {}/{}; \
-             reused before our read finished {}/{}\n\
+             reused before our read finished {}/{}; poll errors {}; tile waits {}\n\
              egl: ready->downscale done p50 {:.2} ms p95 {:.2} ms; \
              import+draw CPU p50 {:.0} us p95 {:.0} us; frame CPU p50 {:.0} us p95 {:.0} us",
             st.write_pending,
@@ -2361,6 +2465,8 @@ fn main() {
             st.readies,
             st.overwrites,
             st.reuse_checks,
+            st.poll_errors,
+            st.tile_waits,
             pct(&mut st.fence_ms, 0.5),
             pct(&mut st.fence_ms, 0.95),
             pct(&mut st.draw_us, 0.5),
