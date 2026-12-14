@@ -15,9 +15,11 @@ solved by drawing the previews ourselves. A shared pool of 4 capture buffers (42
 windows at about 5 fps each. Presenting the captures directly takes 260–390 MB. The pool costs
 Hyprland about the same, as long as the overview caps its own commits to 10–20 per second (see
 "Client-side downscale (EGL)"). Two things from the Framework 16 (AMD) change the design, not the
-verdict. A capture is only served when the monitor showing the window's workspace repaints, so the
-overview must make every such monitor repaint while it waits for captures. And on amdgpu the pool's
-buffers must match each window's size exactly (see "AMD / Framework 16").
+verdict. Captures only advanced while the monitor showing the window's workspace was repainting, so
+the overview will likely have to make every such monitor repaint while it waits for captures (shown
+to work on the overlay's own monitor). And on amdgpu the pool's
+buffers could not be reused for a smaller window, so slots have to match window sizes exactly
+(see "AMD / Framework 16").
 
 Measured on 2026-12-14 on the Framework 12 (Intel Raptor Lake-P UHD, i915), eDP-1 1920×1200 at
 scale 1.5, 60 Hz, inside the author's live session, Hyprland 0.57.2 (lionheartp). The Framework 16
@@ -271,8 +273,9 @@ the timing test and its control below were added because of it):
   Either way, our read is ordered after any implicit write fence by the kernel.
 - **Our read is visible to the kernel.** Straight after the downscale is flushed, the dmabuf has an
   unsignalled fence (`poll(POLLOUT)` fails) in 100 % of cases. No write was pending a moment earlier,
-  and the compositor has no capture into that buffer in flight, so that fence is our read: iris
-  attaches implicit fences to imported buffers.
+  and the compositor has no capture into that buffer in flight, so that fence is most likely our read
+  (iris attaching implicit fences to imported buffers); the probe itself cannot tell whose fence it
+  is.
 - **Hyprland waits for our read before writing again (timing test plus control).** `--read-load 300` makes our
   read take 44 ms of GPU time (the downscale drawn 300 times). `--pool 1 --reuse flush` hands the one
   buffer back for the next window's capture as soon as that read is flushed. Three windows took turns
@@ -410,8 +413,8 @@ about 13 fps each (4.2 % CPU, 14 % GPU).
 
 ### Captures follow the repaints of the window's monitor
 
-**A window's capture only advances when the monitor that owns its workspace repaints**, not the
-monitor the overlay is on:
+**A window's capture advanced at the rate of the monitor that owns its workspace**, not the monitor
+the overlay is on:
 
 - overlay on DP-2: the DP-2 windows ran at 60 fps, the eDP-1 window (workspace 1) at 9 fps,
   p50 latency 122 ms;
@@ -442,9 +445,12 @@ alongside each capture request. Four windows on a static DP-2, EGL mode, one buf
 | `--fps 15 --kick --commit-fps 20` | 14.9 fps | 31 ms | 4.9 % | 12.8 % |
 | `--fps 5 --kick --commit-fps 20` | 5.0 fps | 11 ms | 3.0 % | 6.8 % |
 
-A kick under the commit cap is deferred to the next allowed commit, so it costs no extra commits.
-It only repaints the overlay's monitor. Windows owned by another monitor need that monitor to
-repaint too, e.g. one overlay surface per output; that was not tested.
+The kick is issued when a capture is actually submitted, including one handed a buffer from the
+shared pool's queue: with `--pool 1` and three windows, `--fps 15` gave 12 fps per window without
+it and 15.0 with it. Under `--commit-fps` kicks are coalesced and rate-limited, not free: they can
+add commits in intervals where no tile changed, up to the cap. A kick only repaints the overlay's
+monitor. Windows owned by another monitor presumably need that monitor to repaint too (e.g. one
+overlay surface per output); that, and the mechanism itself, remain hypotheses until tested.
 
 ### EGL downscale on amdgpu
 
@@ -453,18 +459,20 @@ repaint too, e.g. one overlay surface per output; that was not tested.
   seven explicit ones for sampling, none external-only. gbm picks DCC: `0x0200000010437b04` (3 planes)
   for the 3834×2115 window, `0x020000001046bb04` (2 planes) for the 1313×900 ones. Four tiles
   rendered correctly (checked by screenshot), all at 60 fps.
-- **Smaller views of a pooled buffer do not import.** A 1313×900 view of a 3834×2115 slot
+- **A smaller view of a pooled buffer did not import.** A 1313×900 view of a 3834×2115 slot
   failed with `EGL_BAD_ALLOC` on every capture. That held for the DCC modifiers and for all three
   tiled modifiers without DCC (`--mod`). Only `LINEAR` views imported (4 windows at 60 fps from
   one pool). Presumably Mesa recomputes the tiled layout from the width and height and rejects a
-  pitch that doesn't match it. Imports at the buffer's own size always worked. So on amdgpu
-  the shared pool, as built, serves only windows of exactly the slot's size. ext_image_copy_capture
+  pitch that doesn't match it. Imports at the buffer's own size always worked. Only that one size pair
+  was tried, so other smaller views may or may not import; the pool cannot count on them. So on
+  amdgpu the shared pool, as built, can only rely on windows of exactly the slot's size. ext_image_copy_capture
   requires an exact size match, so the options are: slots keyed by exact size, one buffer per
   window, or a `LINEAR` pool. A `LINEAR` pool works, but its cost was not measured. One buffer per
   window for these four windows took 51 MB.
-- **Synchronisation: same outcome, but not proven.** No write fence was pending at `ready` in 0 of
-  several thousand captures. Our read was in the dmabuf's fences after flush in 100 % of them, so
-  amdgpu attaches implicit fences to the imported buffer too. Slow-read test: three same-size mpv
+- **Synchronisation: same outcome, but not proven.** A write fence was pending at `ready` in 0 of
+  several thousand captures. Straight after our read was flushed, the dmabuf had an unsignalled
+  fence in 100 % of them (`poll(POLLOUT)`). That is consistent with amdgpu attaching our read as an
+  implicit fence, though the probe cannot tell whose fence it is. Slow-read test: three same-size mpv
   windows, so no views, `--pool 1`. `--read-load 300` makes our read take 18–21 ms here:
   - `--reuse fence`: capture latency 6.1 ms;
   - `--reuse flush`: capture latency 24 ms, and **0 of 324** captures were ready before our read
@@ -498,13 +506,14 @@ repaint too, e.g. one overlay surface per output; that was not tested.
   import, box-filter-downscale into a per-tile texture, and reuse the buffer. That fixes memory
   (42–84 MB instead of 260–390 MB for 18 windows), fixes the aliasing, and enables client-drawn
   animations (zoom-from-window). Size the pool for throughput, at roughly 25–30 captures/s per slot.
-  On amdgpu a view of a larger tiled buffer does not import. Check that each view imports, and fall
+  On amdgpu a smaller view of a tiled buffer did not import (one size pair tried). Check that each view imports, and fall
   back to slots keyed by exact size or one buffer per window.
-- **Make the right monitors repaint:** a capture is served only when the monitor owning the
-  window's workspace repaints, and Hyprland does not schedule that repaint itself. Commit a frame
-  with minimal damage with each batch of capture requests (`--kick`; within the commit cap it adds
-  no commits). Put an overlay surface on every output that owns a shown window, or previews from
-  another monitor freeze at about 1 fps.
+- **Make the right monitors repaint:** captures advanced only while the monitor owning the
+  window's workspace repainted, and Hyprland did not appear to schedule that repaint itself.
+  Commit a frame with minimal damage whenever captures are submitted (`--kick`, tested on the
+  overlay's own monitor; under a commit cap it is rate-limited, not free). For windows on other
+  monitors, an overlay surface per output that does the same is the obvious candidate (untested);
+  without something like it, previews from another monitor ran at about 1 fps.
 - **Cap the overview's own commit rate** (10–20/s while browsing, more only while animating) and
   damage only the tiles that changed. Hyprland's cost follows the overlay's commits: a pooled
   overview that commits on every tile change costs twice as much as subsurfaces. Capped at 10–20/s,
