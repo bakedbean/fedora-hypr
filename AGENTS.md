@@ -666,12 +666,11 @@ are the only places the upstream project's name is allowed outside `LICENSE-THIR
 
 ## Current state and open items
 
-**Hyprland 0.57 (2026-12):** the image moved from 0.56.2 (dtutila) to 0.57.x (lionheartp) once the
-author's machine had migrated to the Lua config (`hyprland.lua` in place, `hyprctl configerrors` empty).
-Verified in-image (`make check`) and in a nested 0.57.2 session from the built image (no config errors,
-all binds loaded, no deprecation banner). Not yet seen on a real `bootc upgrade` + login: after the
-update, check `hyprctl version`, `hyprctl configerrors`, SUPER+K running a bind, and the lock screen
-(hyprlock/hypridle moved COPR too).
+**Hyprland 0.57 (done, 2026-12-13):** the image moved from 0.56.2 (dtutila) to 0.57.2 (lionheartp, PR #17)
+once the author's machine had migrated to the Lua config. Verified after a real `fh-update` + login on that
+machine: `hyprctl version` 0.57.2, `hyprctl configerrors` empty, all 185 binds loaded, the whole hypr stack
+from lionheartp, hypridle/Waybar/Walker/elephant/mako/SwayOSD and the Hyprland portal running, SUPER+K
+listing and running binds, and the lock screen (new hyprlock 0.9.8) locking and unlocking.
 
 Done and verified in the VM: first boot (user, theme render, Flatpaks in background), tuigreet login,
 Hyprland session with Waybar/wallpaper/mako/Walker/SwayOSD/polkit, in-session password change,
