@@ -141,7 +141,7 @@ struct Opts {
     /// EGL mode, shared pool: hand out buffers only when all are free, so captures
     /// (and the tile flips after them) come in batches of --pool
     rounds: bool,
-    /// EGL mode: commit a frame (1 px of damage) with every capture request, so the
+    /// EGL mode: commit a frame (1 px of damage) with every capture submitted, so the
     /// compositor repaints and serves it even when nothing else on screen changes
     kick: bool,
     /// EGL mode: commit the overlay at most this often
@@ -182,7 +182,7 @@ fn usage() -> ! {
          --rounds         EGL mode: capture in rounds of --pool windows, a round starting\n\
          \x20                only once the previous one is drawn (fewer compositor repaints)\n\
          --commit-fps N   EGL mode: commit the overlay at most N times per second\n\
-         --kick           EGL mode: commit a frame (1 px damage) with each capture request,\n\
+         --kick           EGL mode: commit a frame (1 px damage) with each capture submitted,\n\
          \x20                so a capped capture does not wait for an unrelated repaint\n\
          --busy-load N    EGL mode: after each downscale, N draws of GPU work in a separate\n\
          \x20                batch that does not touch the capture buffer (control for --read-load)\n\
@@ -859,16 +859,6 @@ impl App {
             Proto::Hypr => self.hypr_request(ti, qh),
             Proto::Ext => self.ext_request(ti, qh),
         }
-        if self.o.kick {
-            // Hyprland serves a pending capture on the owning monitor's next repaint
-            // and does not schedule one for it: give it one (egl_poll renders it)
-            if let Some(g) = self.gl.as_mut() {
-                g.dirty = true;
-                if let Some(d) = g.damage.as_mut() {
-                    d.push((0, 0, 1, 1));
-                }
-            }
-        }
     }
 
     // ---- hyprland_toplevel_export_v1
@@ -1532,6 +1522,15 @@ impl App {
         fr.damage_buffer(0, 0, w as i32, h as i32);
         fr.capture();
         t.ef = Some(fr);
+        if self.o.kick {
+            // Hyprland appears to serve a pending capture only on its monitor's next
+            // repaint, and not to schedule one for it: give it one. egl_poll renders
+            // it (subject to --commit-fps).
+            g.dirty = true;
+            if let Some(d) = g.damage.as_mut() {
+                d.push((0, 0, 1, 1));
+            }
+        }
     }
 
     fn egl_ready(&mut self, ti: usize, qh: &QueueHandle<App>) {
@@ -1757,6 +1756,8 @@ impl App {
             }
         }
         self.gl.as_mut().unwrap().in_dispatch = false;
+        // a capture just handed a slot may have asked for a kick
+        self.egl_render(qh);
     }
 }
 
