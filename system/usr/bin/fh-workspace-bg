@@ -1,0 +1,198 @@
+#!/usr/bin/env bash
+# Per-workspace backgrounds. A workspace with its own image shows it under every theme; all others
+# show the theme's background (~/.config/fedora-hypr/current/background). awww-daemon draws them.
+#
+#   fh-workspace-bg set [WORKSPACE] IMAGE   give a workspace (default: the current one) its own image
+#   fh-workspace-bg clear [WORKSPACE]       back to the theme's background
+#   fh-workspace-bg list                    workspaces that have their own image
+#   fh-workspace-bg menu                    pick an image for the current workspace
+#   fh-workspace-bg apply [--force]         show the right image on every monitor (--force: even if
+#                                           that path is already shown; its content may have changed)
+#   fh-workspace-bg watch                   apply on every workspace switch (started at login)
+#
+# The images are copies in ~/.config/fedora-hypr/workspace-backgrounds/ws-<URI-encoded workspace name>:
+# a theme's own pictures are replaced on a theme switch, and a symlink would break with the original.
+set -uo pipefail
+
+store="$HOME/.config/fedora-hypr/workspace-backgrounds"
+theme_bg="$HOME/.config/fedora-hypr/current/background"
+
+# awww's own variables, so a user can export another transition.
+export AWWW_TRANSITION="${AWWW_TRANSITION:-fade}"
+export AWWW_TRANSITION_DURATION="${AWWW_TRANSITION_DURATION:-0.4}"
+export AWWW_TRANSITION_FPS="${AWWW_TRANSITION_FPS:-60}"
+
+die() {
+  echo "fh-workspace-bg: $*" >&2
+  exit 1
+}
+
+usage() {
+  sed -n '5,12s/^# \{0,3\}//p' "$0" >&2
+  exit 1
+}
+
+# The file name for a workspace ("ws-" keeps names like ".." and ".x" ordinary files).
+encode() {
+  [[ -n $1 ]] || die "empty workspace name"
+  jq -rn --arg name "$1" '"ws-" + ($name | @uri)'
+}
+
+current_workspace() {
+  local name
+  name=$(hyprctl activeworkspace -j 2>/dev/null | jq -er '.name' 2>/dev/null) ||
+    die "cannot tell the current workspace; name one"
+  printf '%s\n' "$name"
+}
+
+# The image for a workspace's file name (see encode); nothing if neither it nor the theme has one.
+image_for() {
+  if [[ -f $store/$1 ]]; then
+    printf '%s\n' "$store/$1"
+  elif [[ -f $theme_bg ]]; then
+    readlink -f "$theme_bg"
+  fi
+}
+
+# Succeeds once the daemon answers and knows at least one output.
+daemon_ready() {
+  timeout 5 awww query 2>/dev/null | grep -q .
+}
+
+ensure_daemon() {
+  daemon_ready && return 0
+  # No pgrep first: a daemon of another session would look like ours, and a second one for the same
+  # display exits by itself. 9>&-: the daemon must not inherit apply's lock.
+  setsid uwsm-app -- awww-daemon --no-cache >/dev/null 2>&1 9>&- &
+  for _ in {1..50}; do
+    daemon_ready && return 0
+    sleep 0.1
+  done
+  echo "fh-workspace-bg: awww-daemon did not start" >&2
+  return 1
+}
+
+apply() (
+  [[ -n ${WAYLAND_DISPLAY:-} ]] || exit 0 # first boot: no session yet
+  force=${1:-}
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/fh-workspace-bg.lock"
+  flock -w 20 9 || exit 1
+  ensure_daemon || exit 1
+
+  shown=$(timeout 5 awww query --json 2>/dev/null)
+  status=0
+  # The timeouts: a stuck client must not hold the lock against every later switch.
+  while IFS=$'\t' read -r monitor workspace; do
+    image=$(image_for "$workspace")
+    if [[ -z $image ]]; then
+      timeout 5 awww clear --outputs "$monitor" 000000 || status=1
+    elif [[ $force == --force ]] || ! jq -e --arg m "$monitor" --arg i "$image" \
+      'any(.[][]; .name == $m and .displaying.image == $i)' <<<"$shown" >/dev/null 2>&1; then
+      timeout 10 awww img --outputs "$monitor" --resize crop "$image" </dev/null || status=1
+    fi
+  done < <(hyprctl monitors -j | jq -r '.[] | [.name, "ws-" + (.activeWorkspace.name | @uri)] | @tsv')
+  exit $status
+)
+
+set_image() {
+  local workspace image key
+  case $# in
+  1) workspace=$(current_workspace) || exit 1; image=$1 ;;
+  2) workspace=$1; image=$2 ;;
+  *) usage ;;
+  esac
+  [[ -f $image && -r $image ]] || die "no such file: $image"
+  [[ $(file -Lb --mime-type -- "$image") == image/* ]] || die "not an image: $image"
+  key=$(encode "$workspace") || exit 1
+  mkdir -p "$store"
+  # Via a temporary name, so a switch never shows a half-written file.
+  cp -L -- "$image" "$store/.new.$$" && mv -f -- "$store/.new.$$" "$store/$key" ||
+    { rm -f "$store/.new.$$"; die "could not store $image"; }
+  apply --force
+}
+
+clear_image() {
+  local workspace key
+  (($# <= 1)) || usage
+  workspace=${1:-$(current_workspace)} || exit 1
+  key=$(encode "$workspace") || exit 1
+  rm -f -- "$store/$key"
+  apply
+}
+
+list() {
+  local file
+  for file in "$store"/ws-*; do
+    [[ -f $file ]] || continue
+    # undo @uri
+    printf '%b\n' "$(sed 's/^ws-//; s/%/\\x/g' <<<"${file##*/}")"
+  done
+}
+
+menu() {
+  local workspace choice file label reset="󰁯  Use Theme Background"
+  local -A paths=()
+  local labels=()
+  workspace=$(current_workspace) || exit 1
+
+  while IFS= read -r -d '' file; do
+    label="${file##*/}"
+    [[ -n ${paths[$label]:-} ]] && label="$label (${file%/*})"
+    paths[$label]=$file
+    labels+=("$label")
+  done < <(
+    pictures=$(xdg-user-dir PICTURES 2>/dev/null)
+    [[ -n $pictures && $pictures != "$HOME" && $pictures != "$HOME/" ]] || pictures="$HOME/Pictures"
+    theme=$(cat "$HOME/.config/fedora-hypr/current/theme.name" 2>/dev/null)
+    for dir in "$HOME/Wallpapers" "$pictures" "$HOME/.config/fedora-hypr/backgrounds/$theme" \
+      "$HOME/.config/fedora-hypr/current/theme/backgrounds"; do
+      find -L "$dir" -maxdepth 2 -type f -not -path '*/.*/*' \
+        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.jxl' -o -iname '*.gif' \) \
+        -print0 2>/dev/null | sort -z
+    done
+  )
+
+  [[ -f $store/$(encode "$workspace") ]] && labels=("$reset" "${labels[@]}")
+  if ((${#labels[@]} == 0)); then
+    notify-send "No images found" "Put some in ~/Wallpapers or ~/Pictures" -t 4000
+    exit 0
+  fi
+
+  choice=$(printf '%s\n' "${labels[@]}" | fh-launch-walker --dmenu -p "Background for workspace $workspace…")
+  if [[ $choice == "$reset" ]]; then
+    clear_image "$workspace"
+  elif [[ -n $choice && -n ${paths[$choice]:-} ]]; then
+    set_image "$workspace" "${paths[$choice]}" ||
+      notify-send "Could not set the background" "${paths[$choice]}" -t 4000
+  fi
+}
+
+watch() {
+  local event events
+  # Subscribe before the first apply, so no switch falls in between.
+  exec {events}< <(exec socat -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock")
+  apply --force
+  while read -r -u "$events" event; do
+    case $event in
+    workspacev2\>\>* | focusedmonv2\>\>* | moveworkspacev2\>\>* | renameworkspace\>\>* | monitorremovedv2\>\>*) ;;
+    monitoraddedv2\>\>*) sleep 1 ;; # awww needs a moment to pick up the new output
+    *) continue ;;
+    esac
+    # One switch is several events, and fast switching many: skip what is already queued (bounded,
+    # so a chatty window can't hold this up). apply reads the state after all of them.
+    for _ in {1..50}; do read -r -t 0.01 -u "$events" _ || break; done
+    apply
+  done
+}
+
+command=${1:-}
+shift || true
+case $command in
+set) set_image "$@" ;;
+clear) clear_image "$@" ;;
+list) list ;;
+menu) menu ;;
+apply) apply "$@" ;;
+watch) watch ;;
+*) usage ;;
+esac

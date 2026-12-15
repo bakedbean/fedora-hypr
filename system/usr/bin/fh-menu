@@ -97,8 +97,9 @@ show_toggle_menu() {
 }
 
 show_style_menu() {
-  case $(menu "Style" "󰸌  Theme\n  Background\n󱄄  Screensaver") in
+  case $(menu "Style" "󰸌  Theme\n  Background\n  Workspace Background\n󱄄  Screensaver") in
   *Theme*) show_theme_menu ;;
+  *Workspace*) fh-workspace-bg menu ;;
   *Background*) show_background_menu ;;
   *Screensaver*) show_screensaver_menu ;;
   *) show_main_menu ;;

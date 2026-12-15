@@ -6,7 +6,7 @@ check() { if "$@" >/dev/null 2>&1; then echo "PASS $*"; else echo "FAIL $*"; fai
 
 # --- Task 2: packages
 for b in Hyprland hyprlock hypridle hyprpicker hyprsunset uwsm \
-         walker elephant waybar mako swaybg grim slurp satty wl-copy \
+         walker elephant waybar mako awww awww-daemon grim slurp satty wl-copy \
          alacritty ghostty starship lazygit mise impala bluetui wiremix gum greetd tuigreet \
          gpu-screen-recorder hyprland-preview-share-picker firefox nautilus \
          zsh chsh nvim gh btop bat eza fd rg zoxide jq dust tldr fastfetch magick \
@@ -22,8 +22,8 @@ check bash -c 't=$(mktemp); strace -f -qq -e trace=file,network,process -e signa
 # 0.57+ (Lua-only config) from lionheartp/Hyprland, with the libs every hypr* package links from the same COPR
 check bash -c 'v=$(rpm -q --qf "%{VERSION}" hyprland) && [ "$(printf "0.57\n%s\n" "$v" | sort -V | head -1)" = 0.57 ]'
 # every installed hypr-stack package (hyprland-preview-share-picker is whelanh's, on purpose)...
-check bash -c 'l=$(rpm -qa --qf "%{NAME}\t%{VENDOR}\n" "hypr*" aquamarine uwsm "xdg-desktop-portal-hyprland*" | grep -v "^hyprland-preview-share-picker	") &&
-  [ "$(wc -l <<<"$l")" -ge 17 ] && ! grep -v "lionheartp\$" <<<"$l"'
+check bash -c 'l=$(rpm -qa --qf "%{NAME}\t%{VENDOR}\n" "hypr*" aquamarine uwsm awww "xdg-desktop-portal-hyprland*" | grep -v "^hyprland-preview-share-picker	") &&
+  [ "$(wc -l <<<"$l")" -ge 18 ] && ! grep -v "lionheartp\$" <<<"$l"'
 # ...and every hypr lib the compositor, lock and idle daemon really load, so a lib that slipped past
 # includepkgs and resolved from another repo fails here rather than at runtime
 check bash -c 'libs=$(ldd /usr/bin/Hyprland /usr/bin/hyprlock /usr/bin/hypridle | grep -oE "/[^ ]*lib(hypr|aquamarine)[^ ]*" | sort -u) &&
@@ -142,6 +142,8 @@ check grep -qx io.dbeaver.DBeaverCommunity /usr/share/fedora-hypr/flatpaks.txt
 
 # --- Task 5: theme engine
 check bash /tests/theme_test.sh
+# Wallpapers: awww-daemon, driven by fh-workspace-bg (per-workspace images over the theme's)
+check bash /tests/workspace_bg_test.sh
 
 # --- Task 6: default config + skel
 # Headless --verify-config needs XDG_RUNTIME_DIR, and runs as an unprivileged user (as a real
@@ -238,6 +240,8 @@ check grep -q fh-setup-fingerprint /usr/bin/fh-menu
 
 # --- Task 7: helper scripts
 check bash /tests/scripts_test.sh
+check grep -q 'hl.exec_cmd(fh.launch("fh-workspace-bg watch"))' /usr/share/fedora-hypr/default/hypr/autostart.lua
+check bash -c '! grep -rq swaybg /usr/bin/fh-* /usr/share/fedora-hypr/default /etc/skel'
 check grep -q 'hl.exec_cmd(fh.launch("elephant"))' /usr/share/fedora-hypr/default/hypr/autostart.lua
 
 # --- Screensaver: tte (terminaltexteffects) terminal screensaver

@@ -17,6 +17,7 @@ fh.bind("XF86Calculator", "Calculator", "gnome-calculator")
 -- Aesthetics.
 fh.bind("SUPER + SHIFT + SPACE", "Toggle top bar", "fh-toggle-waybar")
 fh.bind("SUPER + CTRL + SPACE", "Theme background menu", "fh-menu background")
+fh.bind("SUPER + CTRL + ALT + SPACE", "Workspace background menu", "fh-workspace-bg menu")
 fh.bind("SUPER + SHIFT + CTRL + SPACE", "Theme menu", "fh-menu theme")
 fh.bind("SUPER + BACKSPACE", "Toggle window transparency", "fh-hyprland-window-transparency-toggle")
 fh.bind("SUPER + SHIFT + BACKSPACE", "Toggle window gaps", "fh-hyprland-window-gaps-toggle")

@@ -12,10 +12,7 @@ TOTAL=${#BACKGROUNDS[@]}
 
 if (( TOTAL == 0 )); then
   notify-send "No background was found for theme" -t 2000
-  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
-    pkill -x swaybg
-    setsid uwsm-app -- swaybg --color '#000000' >/dev/null 2>&1 &
-  fi
+  rm -f "$CURRENT_BACKGROUND_LINK"
 else
   # Get current background from symlink
   if [[ -L $CURRENT_BACKGROUND_LINK ]]; then
@@ -45,10 +42,8 @@ else
 
   # Set new background symlink
   ln -nsf "$NEW_BACKGROUND" "$CURRENT_BACKGROUND_LINK"
-
-  # Relaunch swaybg
-  if [[ -n ${WAYLAND_DISPLAY:-} ]]; then
-    pkill -x swaybg
-    setsid uwsm-app -- swaybg -i "$CURRENT_BACKGROUND_LINK" -m fill >/dev/null 2>&1 &
-  fi
 fi
+
+# --force: another theme's picture can have the same path (current/theme/backgrounds/1.jpg).
+# Workspaces with their own image keep it.
+fh-workspace-bg apply --force
