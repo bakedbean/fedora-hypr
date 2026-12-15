@@ -485,11 +485,14 @@ hyprland_toplevel_export fallback protocol (Hyprland 0.57 has the ext ones), key
 the old `swaybg` can do it per workspace, so `fh-workspace-bg watch` (autostart.lua) follows Hyprland's event
 socket and runs `apply` on every switch: for each monitor, the active workspace's own image if it has one
 (`~/.config/fedora-hypr/workspace-backgrounds/ws-<URI-encoded name>`, a copy, independent of the theme), else
-`current/background`. `apply` is stateless (compares with `awww query`), serialised by a flock, and starts the
+`current/background`. `apply` is stateless (compares with `awww query`), serialised by a per-session flock (every `awww` call under it has a timeout), and starts the
 daemon when it isn't running, so it is the only thing that does. `--force` re-sends an image whose path is
 unchanged: two themes can have the same `current/theme/backgrounds/<file>`. The daemon runs with `--no-cache`, or
 it would first show what it remembers for an output. The wallpaper is per monitor, so it fades in place while the
-windows slide. `tests/workspace_bg_test.sh` covers the logic with stub `hyprctl`/`awww`.
+windows slide. `watch` takes socat's own "starting data transfer loop" notice as the cue to apply, reconnects if the
+socket drops, and ends when Hyprland stops answering. `tests/workspace_bg_test.sh` covers the logic with stub `hyprctl`/`awww`. When testing the real
+thing in a nested session, unset `WAYLAND_DISPLAY` until the nested compositor is up: `fh-theme-set` with the
+host's socket starts an `awww-daemon` on the real desktop.
 
 ## Package sourcing
 

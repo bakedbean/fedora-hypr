@@ -6,8 +6,9 @@
 #   fh-workspace-bg clear [WORKSPACE]       back to the theme's background
 #   fh-workspace-bg list                    workspaces that have their own image
 #   fh-workspace-bg menu                    pick an image for the current workspace
-#   fh-workspace-bg apply [--force]         show the right image on every monitor (--force: even if
-#                                           that path is already shown; its content may have changed)
+#   fh-workspace-bg apply [--force|--wait]  show the right image on every monitor (--force: even if
+#                                           that path is already shown, its content may have changed;
+#                                           --wait: until the daemon knows every monitor)
 #   fh-workspace-bg watch                   apply on every workspace switch (started at login)
 #
 # The images are copies in ~/.config/fedora-hypr/workspace-backgrounds/ws-<URI-encoded workspace name>:
@@ -28,7 +29,7 @@ die() {
 }
 
 usage() {
-  sed -n '5,12s/^# \{0,3\}//p' "$0" >&2
+  sed -n '5,13s/^# \{0,3\}//p' "$0" >&2
   exit 1
 }
 
@@ -56,7 +57,7 @@ image_for() {
 
 # Succeeds once the daemon answers and knows at least one output.
 daemon_ready() {
-  timeout 5 awww query 2>/dev/null | grep -q .
+  timeout 1 awww query 2>/dev/null | grep -q .
 }
 
 ensure_daemon() {
@@ -64,7 +65,8 @@ ensure_daemon() {
   # No pgrep first: a daemon of another session would look like ours, and a second one for the same
   # display exits by itself. 9>&-: the daemon must not inherit apply's lock.
   setsid uwsm-app -- awww-daemon --no-cache >/dev/null 2>&1 9>&- &
-  for _ in {1..50}; do
+  local deadline=$((SECONDS + 5)) # of the whole attempt: the caller holds the lock
+  while ((SECONDS < deadline)); do
     daemon_ready && return 0
     sleep 0.1
   done
@@ -72,25 +74,49 @@ ensure_daemon() {
   return 1
 }
 
+monitors() {
+  timeout 5 hyprctl monitors -j 2>/dev/null |
+    jq -er '.[] | [.name, "ws-" + (.activeWorkspace.name | @uri)] | @tsv' 2>/dev/null
+}
+
+# Give the daemon up to 3 s to pick up every monitor (after a hotplug, or its own start).
+wait_for_outputs() {
+  local deadline=$((SECONDS + 3)) known
+  while ((SECONDS < deadline)); do
+    known=$(timeout 1 awww query --json 2>/dev/null | jq -r '.[][].name' 2>/dev/null)
+    [[ -z $(monitors | cut -f1 | grep -vxF -- "$known") ]] && return
+    sleep 0.1
+  done
+}
+
 apply() (
   [[ -n ${WAYLAND_DISPLAY:-} ]] || exit 0 # first boot: no session yet
-  force=${1:-}
-  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/fh-workspace-bg.lock"
-  flock -w 20 9 || exit 1
+  force=0 wait=0
+  for arg in "$@"; do
+    case $arg in
+    --force) force=1 ;;
+    --wait) wait=1 ;;
+    *) usage ;;
+    esac
+  done
+  # One lock per session, and timeouts: a stuck client must not hold it against every later switch.
+  exec 9>"${XDG_RUNTIME_DIR:-/tmp}/fedora-hypr-workspace-bg-${WAYLAND_DISPLAY//\//_}.lock"
+  flock -w 30 9 || die "another update is stuck"
   ensure_daemon || exit 1
+  ((wait)) && wait_for_outputs
 
+  wanted=$(monitors) || die "cannot list the monitors"
   shown=$(timeout 5 awww query --json 2>/dev/null)
   status=0
-  # The timeouts: a stuck client must not hold the lock against every later switch.
   while IFS=$'\t' read -r monitor workspace; do
     image=$(image_for "$workspace")
     if [[ -z $image ]]; then
       timeout 5 awww clear --outputs "$monitor" 000000 || status=1
-    elif [[ $force == --force ]] || ! jq -e --arg m "$monitor" --arg i "$image" \
+    elif ((force)) || ! jq -e --arg m "$monitor" --arg i "$image" \
       'any(.[][]; .name == $m and .displaying.image == $i)' <<<"$shown" >/dev/null 2>&1; then
-      timeout 10 awww img --outputs "$monitor" --resize crop "$image" </dev/null || status=1
+      timeout 5 awww img --outputs "$monitor" --resize crop "$image" </dev/null || status=1
     fi
-  done < <(hyprctl monitors -j | jq -r '.[] | [.name, "ws-" + (.activeWorkspace.name | @uri)] | @tsv')
+  done <<<"$wanted"
   exit $status
 )
 
@@ -146,7 +172,8 @@ menu() {
     theme=$(cat "$HOME/.config/fedora-hypr/current/theme.name" 2>/dev/null)
     for dir in "$HOME/Wallpapers" "$pictures" "$HOME/.config/fedora-hypr/backgrounds/$theme" \
       "$HOME/.config/fedora-hypr/current/theme/backgrounds"; do
-      find -L "$dir" -maxdepth 2 -type f -not -path '*/.*/*' \
+      # hidden entries are skipped below $dir only: $dir itself is under ~/.config
+      find -L "$dir" -mindepth 1 -maxdepth 2 -name '.*' -prune -o -type f \
         \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.jxl' -o -iname '*.gif' \) \
         -print0 2>/dev/null | sort -z
     done
@@ -162,26 +189,43 @@ menu() {
   if [[ $choice == "$reset" ]]; then
     clear_image "$workspace"
   elif [[ -n $choice && -n ${paths[$choice]:-} ]]; then
-    set_image "$workspace" "${paths[$choice]}" ||
+    (set_image "$workspace" "${paths[$choice]}") || # a subshell: die would skip the notification
       notify-send "Could not set the background" "${paths[$choice]}" -t 4000
   fi
 }
 
+is_relevant() {
+  case $1 in
+  monitoraddedv2\>\>*) hotplug=(--wait) ;;
+  workspacev2\>\>* | focusedmonv2\>\>* | moveworkspacev2\>\>* | renameworkspace\>\>* | monitorremovedv2\>\>*) ;;
+  *"starting data transfer loop"*) hotplug=(--wait) ;; # socat -dd: connected, no event is missed from here
+  *) return 1 ;;
+  esac
+}
+
 watch() {
   local event events
-  # Subscribe before the first apply, so no switch falls in between.
-  exec {events}< <(exec socat -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock")
-  apply --force
-  while read -r -u "$events" event; do
-    case $event in
-    workspacev2\>\>* | focusedmonv2\>\>* | moveworkspacev2\>\>* | renameworkspace\>\>* | monitorremovedv2\>\>*) ;;
-    monitoraddedv2\>\>*) sleep 1 ;; # awww needs a moment to pick up the new output
-    *) continue ;;
-    esac
-    # One switch is several events, and fast switching many: skip what is already queued (bounded,
-    # so a chatty window can't hold this up). apply reads the state after all of them.
-    for _ in {1..50}; do read -r -t 0.01 -u "$events" _ || break; done
-    apply
+  local -a hotplug
+  # Reconnect if the connection drops; end when the compositor is gone.
+  while :; do
+    exec {events}< <(exec socat -d -d -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" 2>&1)
+    while read -r -u "$events" event; do
+      hotplug=()
+      is_relevant "$event" || continue
+      # One switch is several events, and fast switching many: take what is already queued (bounded,
+      # so a chatty window can't hold this up). apply reads the state after all of them.
+      for _ in {1..50}; do
+        read -r -t 0.01 -u "$events" event || break
+        is_relevant "$event"
+      done
+      apply "${hotplug[@]}"
+    done
+    exec {events}<&-
+    for _ in {1..5}; do
+      sleep 1
+      monitors >/dev/null && continue 2
+    done
+    return 0
   done
 }
 

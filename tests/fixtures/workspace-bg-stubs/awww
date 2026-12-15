@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
 # Stub for tests/workspace_bg_test.sh: remembers what each output shows in $STUB_DIR/shown/ and logs
-# every change to $STUB_DIR/log. `query --json` has awww 0.12's shape.
+# every change to $STUB_DIR/log; an output with a $STUB_DIR/no-<name> file is unknown to it. `query --json` has awww 0.12's shape.
+[[ -z ${AWWW_HANG:-} ]] || exec sleep 60
 mkdir -p "$STUB_DIR/shown"
 case $1 in
 query)
   for m in eDP-1 DP-2; do
+    [[ -e $STUB_DIR/no-$m ]] && continue
     jq -n --arg m "$m" --arg i "$(cat "$STUB_DIR/shown/$m" 2>/dev/null)" '{name:$m,displaying:{image:$i}}'
   done | jq -s '{"":.}' ;;
-img) image=${*: -1}; echo "$image" >"$STUB_DIR/shown/$3"; echo "img $3 $image" >>"$STUB_DIR/log" ;;
+img) [[ -e $STUB_DIR/no-$3 ]] && exit 1; image=${*: -1}; echo "$image" >"$STUB_DIR/shown/$3"; echo "img $3 $image" >>"$STUB_DIR/log" ;;
 clear) echo >"$STUB_DIR/shown/$3"; echo "clear $3" >>"$STUB_DIR/log" ;;
 esac

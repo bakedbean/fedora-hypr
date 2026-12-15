@@ -56,19 +56,51 @@ rm "$link"; fh-workspace-bg apply; check grep -qx "clear DP-2" "$t/log"
 # no session (first boot): a quiet no-op
 check env -u WAYLAND_DISPLAY fh-workspace-bg apply
 
-# watch: applies at start, then on a workspace event, and ignores the rest
-: >"$t/log"
-mkfifo "$t/ev"
-socat -u "OPEN:$t/ev" "UNIX-LISTEN:$XDG_RUNTIME_DIR/hypr/stub/.socket2.sock" & sp=$!
-exec 8>"$t/ev"
-for _ in {1..30}; do [[ -S $XDG_RUNTIME_DIR/hypr/stub/.socket2.sock ]] && break; sleep 0.1; done
-timeout 20 fh-workspace-bg watch & wp=$!
-logged() { for _ in {1..30}; do grep -qxF "$1" "$t/log" && return 0; sleep 0.1; done; return 1; }
+# a compositor that doesn't answer is an error, not "nothing to do"
+check env HYPRCTL_FAIL=1 bash -c '! fh-workspace-bg apply'
+# a daemon that never answers: gives up in seconds (it holds the lock meanwhile)
+check env AWWW_HANG=1 bash -c 's=$SECONDS; ! fh-workspace-bg apply && ((SECONDS - s <= 8))'
+
+# the picker: offers the theme's images (they live under ~/.config) but no hidden ones, and applies the choice
+fh-theme-set nord >/dev/null 2>&1
+pic=$(basename "$(readlink -f "$link")")
+mkdir -p "$HOME/Wallpapers/.hidden"; cp "$t/blue.png" "$HOME/Wallpapers/"; cp "$t/blue.png" "$HOME/Wallpapers/.hidden/no.png"
+cp "$t/not.png" "$HOME/Wallpapers/broken.png"
+PICK=$pic fh-workspace-bg menu
+check grep -qxF "$pic" "$t/offered"
+check grep -qxF blue.png "$t/offered"
+check bash -c "! grep -q no.png '$t/offered'"
+check cmp "$(readlink -f "$link")" "$store/ws-1"
+PICK=broken.png fh-workspace-bg menu
+check grep -q "Could not set the background" "$t/notified"
+check cmp "$(readlink -f "$link")" "$store/ws-1"
+PICK="󰁯  Use Theme Background" fh-workspace-bg menu
+check test ! -e "$store/ws-1"
+
+# watch: applies once connected, then on a workspace event, and ignores the rest
+fh-workspace-bg set 1 "$t/my red.png"; fh-workspace-bg set 5 "$t/blue.png"
+rm -rf "$t/shown"; : >"$t/log"
+sock=$XDG_RUNTIME_DIR/hypr/stub/.socket2.sock
+logged() { for _ in {1..80}; do grep -qxF "$1" "$t/log" && return 0; sleep 0.1; done; return 1; }
+serve() { rm -f "$sock" "$t/ev"; mkfifo "$t/ev"; socat -u "OPEN:$t/ev" "UNIX-LISTEN:$sock" 2>/dev/null & sp=$!; exec 8>"$t/ev"; }
+timeout 60 fh-workspace-bg watch 2>/dev/null & wp=$!   # before the socket exists: it must retry
+sleep 0.5; check test ! -s "$t/log"
+serve
 check logged "img eDP-1 $store/ws-1"
-fh-workspace-bg set 5 "$t/blue.png"; sleep 1; : >"$t/log"
+sleep 0.5; : >"$t/log"
 echo 5 >"$t/ws1"
 echo 'activewindow>>foo,bar' >&8; sleep 0.5; check test ! -s "$t/log"
 echo 'workspacev2>>5,5' >&8; check logged "img eDP-1 $store/ws-5"
-exec 8>&-; kill "$sp" 2>/dev/null; wait "$wp"; check test $? -eq 0   # ends with the compositor
+# a monitor added in the middle of a burst, which the daemon only learns about later
+sleep 0.5; echo "../a b" >"$t/ws2"; fh-workspace-bg set "../a b" "$t/blue.png"; sleep 0.5
+rm "$t/shown/DP-2"; touch "$t/no-DP-2"; : >"$t/log"
+printf 'workspacev2>>5,5\nmonitoraddedv2>>1,DP-2,x\nfocusedmonv2>>DP-2,2\n' >&8
+sleep 1; rm "$t/no-DP-2"
+check logged "img DP-2 $store/ws-..%2Fa%20b"
+# the connection drops while the compositor lives: it reconnects
+exec 8>&-; kill "$sp" 2>/dev/null; : >"$t/log"; echo 1 >"$t/ws1"; serve
+check logged "img eDP-1 $store/ws-1"
+# the compositor is gone: it ends
+touch "$t/gone"; exec 8>&-; kill "$sp" 2>/dev/null; wait "$wp"; check test $? -eq 0
 rm -rf "$t"
 exit $fail
