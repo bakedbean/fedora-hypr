@@ -8,4 +8,4 @@ gpgkey=https://download.copr.fedorainfracloud.org/results/lionheartp/Hyprland/pu
 repo_gpgcheck=0
 enabled=1
 enabled_metadata=1
-includepkgs=hyprland,hyprlock,hypridle,hyprpicker,hyprsunset,hyprpolkitagent,hyprshot,hyprland-guiutils,xdg-desktop-portal-hyprland,uwsm,hyprutils,hyprlang,hyprgraphics,aquamarine,hyprcursor,hyprwire,hyprtoolkit
+includepkgs=hyprland,hyprlock,hypridle,hyprpicker,hyprsunset,hyprpolkitagent,hyprshot,hyprland-guiutils,xdg-desktop-portal-hyprland,uwsm,hyprutils,hyprlang,hyprgraphics,aquamarine,hyprcursor,hyprwire,hyprtoolkit,awww

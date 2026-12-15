@@ -9,6 +9,7 @@ hyprshot
 hyprland-guiutils
 xdg-desktop-portal-hyprland
 uwsm
+awww
 # washkinazy/wayland-wm-extras
 walker
 elephant
