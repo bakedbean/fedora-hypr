@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Stub: records its arguments and the entries on offer, then runs the one called $PICK, as elephant would.
+# Stub: records its arguments and the entries on offer, then picks the one called $PICK, as elephant would.
 echo "$*" >"$STUB_DIR/walker-args"
-list=$XDG_RUNTIME_DIR/fedora-hypr-backgrounds.json
+list=$XDG_RUNTIME_DIR/fedora-hypr-backgrounds-$WAYLAND_DISPLAY.json
 jq -r '.[].Text' "$list" >"$STUB_DIR/offered"
-sh -c "$(jq -r --arg t "$PICK" '.[] | select(.Text == $t) | .Actions.activate' "$list")"
+[[ -z $PICK ]] || jq -j --arg t "$PICK" '.[] | select(.Text == $t) | .Value' "$list" | fh-workspace-bg pick

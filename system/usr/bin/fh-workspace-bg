@@ -173,60 +173,85 @@ images() {
 
 # The thumbnail's path for an image: a new one whenever the image changes.
 thumb_for() {
-  local key
-  key=$(stat -Lc '%n %Y %s' -- "$1" 2>/dev/null | sha1sum)
-  printf '%s\n' "$thumbs/${key%% *}.jpg"
+  printf '%s\n' "$thumbs/$(stat -Lc '%d-%i-%.Y-%s' -- "$1" 2>/dev/null).jpg"
 }
 
 make_thumb() {
   local out tmp
   out=$(thumb_for "$1")
-  [[ -s $out ]] && return 0
-  # Through a temporary name: Walker aborts on a half-written image.
+  if [[ -e $out || -e $out.failed ]]; then
+    touch -c -- "$out" "$out.failed" # still in use: see the pruning
+    return 0
+  fi
+  # Through a temporary name: Walker aborts on a half-written image. A failure is remembered, so a
+  # bad image costs its time once.
   tmp="$out.$BASHPID"
-  timeout 20 magick -define jpeg:size=704x440 "$1[0]" -auto-orient -background black \
-    -thumbnail 352x220^ -gravity center -extent 352x220 -flatten -quality 85 "jpg:$tmp" 2>/dev/null &&
-    mv -f -- "$tmp" "$out" || rm -f -- "$tmp"
+  if timeout 10 magick -limit memory 256MiB -limit map 512MiB -limit disk 1GiB -limit thread 1 \
+    -define jpeg:size=704x440 "$1[0]" -auto-orient -background black \
+    -thumbnail 352x220^ -gravity center -extent 352x220 -flatten -quality 85 "jpg:$tmp" 2>/dev/null; then
+    mv -f -- "$tmp" "$out"
+  else
+    rm -f -- "$tmp"
+    : >"$out.failed"
+  fi
 }
 
 make_thumbs() {
-  mkdir -p "$thumbs"
-  find "$thumbs" -type f -mtime +90 -delete 2>/dev/null # images long gone; others are simply remade
+  mkdir -p "$thumbs" || return 1
+  # One run at a time (login's and the picker's would do the same work twice); a later one finds it done.
+  exec 8>"$thumbs/.lock"
+  flock 8
   export thumbs
   export -f make_thumb thumb_for
-  images | xargs -0 -r -n1 -P"$(nproc)" bash -c 'make_thumb "$1"' _
+  images | xargs -0 -r -n8 -P4 bash -c 'for image; do make_thumb "$image"; done' _
+  # Not on offer for a month: the image is gone, or was another theme's.
+  find "$thumbs" -type f ! -name .lock -mtime +30 -delete 2>/dev/null
 }
 
-# One picker entry as elephant wants it: TEXT, IMAGE for the thumbnail, COMMAND...
-entry() {
-  local text=$1 icon
-  icon=$(thumb_for "$2")
-  [[ -s $icon ]] || icon=
-  shift 2
-  jq -n --arg text "$text" --arg icon "$icon" \
-    '{Text: $text, Icon: $icon, Value: ($ARGS.positional | join(" ")), Actions: {activate: ($ARGS.positional | @sh)}}' --args -- "$@"
-}
-
+# The picker's entries as elephant wants them. Value is what the choice means, for pick.
 entries() {
-  local workspace=$1 file label
+  local workspace=$1 file label icon
   local -A seen=()
-  [[ -f $store/$(encode "$workspace") ]] &&
-    entry "Use theme background" "$(readlink -f "$theme_bg")" fh-workspace-bg clear "$workspace"
-  while IFS= read -r -d '' file; do
-    label="${file##*/}"
-    [[ -n ${seen[$label]:-} ]] && label="$label (${file%/*})"
-    seen[$label]=1
-    entry "$label" "$file" fh-workspace-bg pick "$workspace" "$file"
-  done < <(images)
+  {
+    if [[ -f $store/$(encode "$workspace") ]]; then
+      icon=$(thumb_for "$(readlink -f "$theme_bg")")
+      [[ -s $icon ]] || icon=
+      printf '%s\0' "Use theme background" "$icon" ""
+    fi
+    while IFS= read -r -d '' file; do
+      label="${file##*/}"
+      [[ -n ${seen[$label]:-} ]] && label="$label (${file%/*})"
+      seen[$label]=1
+      icon=$(thumb_for "$file")
+      [[ -s $icon ]] || icon=
+      printf '%s\0' "$label" "$icon" "$file"
+    done < <(images)
+  } | jq -Rs --arg workspace "$workspace" '
+    split("\u0000")[:-1] | [range(0; length; 3) as $i | {
+      Text: .[$i], Icon: .[$i + 1], Value: ({workspace: $workspace, image: .[$i + 2]} | tojson)
+    }]'
 }
 
 # A list with thumbnails in Walker; its entries come from the file through elephant
-# (/etc/xdg/elephant/menus/fhbackgrounds.lua), which runs the chosen one's command.
+# (/etc/xdg/elephant/menus/fhbackgrounds.lua), which gives the chosen one's Value to pick.
 menu() {
-  local workspace list="${XDG_RUNTIME_DIR:-/tmp}/fedora-hypr-backgrounds.json"
+  local workspace list making
   workspace=$(current_workspace) || exit 1
-  make_thumbs
-  entries "$workspace" | jq -s . >"$list.$$" && mv -f "$list.$$" "$list"
+  # Per session, and only in the private runtime directory: whoever writes it decides what is picked.
+  [[ -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR ]] || die "no XDG_RUNTIME_DIR of our own"
+  list="$XDG_RUNTIME_DIR/fedora-hypr-backgrounds-${WAYLAND_DISPLAY//\//_}.json"
+
+  # Normally done already. With many new images, open after a few seconds with the thumbnails there
+  # are; the rest are made meanwhile, for the next time.
+  setsid "$0" thumbnails >/dev/null 2>&1 &
+  making=$!
+  timeout "${FH_THUMBNAIL_WAIT:-4}" tail --pid="$making" -s 0.05 -f /dev/null
+
+  if ! { entries "$workspace" >"$list.$$" && mv -fT "$list.$$" "$list"; } 2>/dev/null; then
+    rm -f "$list.$$"
+    notify-send "Could not list the backgrounds" "Writing $list failed" -t 4000
+    exit 1
+  fi
   if [[ $(jq length "$list") == 0 ]]; then
     notify-send "No images found" "Put some in ~/Wallpapers or ~/Pictures" -t 4000
     exit 0
@@ -235,9 +260,17 @@ menu() {
     -p "Background for workspace $workspace…"
 }
 
-# What the picker runs: like set, but a failure is shown, there being no terminal.
+# What the picker runs, with the chosen entry's Value on stdin: never in the command, where elephant
+# replaces %VALUE%, %CLIPBOARD%… even inside a file name. A failure is shown, there being no terminal.
 pick() {
-  (set_image "$@") || notify-send "Could not set the background" "${2:-}" -t 4000
+  local choice workspace image
+  choice=$(cat)
+  workspace=$(jq -er '.workspace' <<<"$choice") && image=$(jq -r '.image' <<<"$choice") || exit 1
+  if [[ -z $image ]]; then
+    clear_image "$workspace"
+  else
+    (set_image "$workspace" "$image") || notify-send "Could not set the background" "$image" -t 4000
+  fi
 }
 
 is_relevant() {
@@ -284,7 +317,7 @@ set) set_image "$@" ;;
 clear) clear_image "$@" ;;
 list) list ;;
 menu) menu ;;
-pick) pick "$@" ;;
+pick) pick ;;
 apply) apply "$@" ;;
 watch) watch ;;
 thumbnails) make_thumbs ;;

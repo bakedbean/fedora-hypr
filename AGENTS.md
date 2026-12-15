@@ -495,10 +495,11 @@ thing in a nested session, unset `WAYLAND_DISPLAY` until the nested compositor i
 host's socket starts an `awww-daemon` on the real desktop.
 
 The picker (`fh-workspace-bg menu`) is an elephant menu, because Walker's dmenu mode has no images: the script
-makes thumbnails (`~/.cache/fedora-hypr/background-thumbnails`, keyed by path + mtime + size; warmed at login),
-writes the entries to `$XDG_RUNTIME_DIR/fedora-hypr-backgrounds.json` and opens `menus:fhbackgrounds`
-(`/etc/xdg/elephant/menus/fhbackgrounds.lua` just hands that file on; elephant runs the chosen entry's command,
-`fh-workspace-bg pick …`). Its Walker theme is image-owned (`default/walker/themes/fh-backgrounds`) but symlinked into
+makes thumbnails (`~/.cache/fedora-hypr/background-thumbnails`, keyed by inode + mtime + size; warmed at login, dropped a month after last use),
+writes the entries to `$XDG_RUNTIME_DIR/fedora-hypr-backgrounds-$WAYLAND_DISPLAY.json` and opens `menus:fhbackgrounds`
+(`/etc/xdg/elephant/menus/fhbackgrounds.lua` just hands that file on; elephant runs
+`fh-workspace-bg pick` with the entry's Value on stdin). Never put a file name in an elephant action: it replaces
+`%VALUE%`/`%CLIPBOARD%`/`%ARGS%` in the finished command, so no quoting holds. Its Walker theme is image-owned (`default/walker/themes/fh-backgrounds`) but symlinked into
 `~/.config/walker/themes` (skel, and autostart.lua for older accounts): its CSS imports the user's `fh-default`
 relative to the link. Walker and elephant read themes and menus only at start. Keep it at one column: Walker 2.17
 decides "grid or list" from one global flag left by the window closed last, so a grid layout in a theme gets the

@@ -66,7 +66,7 @@ fh-theme-set nord >/dev/null 2>&1
 pic=$(basename "$(readlink -f "$link")")
 mkdir -p "$HOME/Wallpapers/.hidden"; cp "$t/blue.png" "$HOME/Wallpapers/"; cp "$t/blue.png" "$HOME/Wallpapers/.hidden/no.png"
 cp "$t/not.png" "$HOME/Wallpapers/broken.png"; cp "$t/blue.png" "$HOME/Wallpapers/it's \$(x).png"
-list=$XDG_RUNTIME_DIR/fedora-hypr-backgrounds.json
+list=$XDG_RUNTIME_DIR/fedora-hypr-backgrounds-stub.json
 icon() { jq -r --arg t "$1" '.[] | select(.Text == $t) | .Icon' "$list"; }
 PICK=$pic fh-workspace-bg menu
 check grep -qxF "$pic" "$t/offered"
@@ -77,8 +77,30 @@ check test -z "$(icon broken.png)"
 before=$(icon blue.png); magick -size 9x9 xc:green "$HOME/Wallpapers/blue.png"; PICK= fh-workspace-bg menu
 check bash -c '[[ -s $1 && -s $2 && $1 != "$2" ]]' _ "$before" "$(icon blue.png)"
 cp "$t/blue.png" "$HOME/Wallpapers/blue.png"
-check test -z "$(find "$HOME/.cache/fedora-hypr/background-thumbnails" -type f ! -name '*.jpg')"
-PICK="it's \$(x).png" fh-workspace-bg menu; check cmp "$t/blue.png" "$store/ws-1"   # no shell surprises
+thumbs=$HOME/.cache/fedora-hypr/background-thumbnails
+check test -z "$(find "$thumbs" -type f ! -name '*.jpg' ! -name '*.jpg.failed' ! -name .lock)"
+check test "$(find "$thumbs" -name '*.failed' | wc -l)" = 1   # broken.png, not tried again
+# same size, same second, other content: another thumbnail
+cp "$t/blue.png" "$HOME/Wallpapers/twin.png"; touch -d '2026-01-01 10:00:00.1' "$HOME/Wallpapers/twin.png"; PICK= fh-workspace-bg menu; before=$(icon twin.png)
+touch -d '2026-01-01 10:00:00.2' "$HOME/Wallpapers/twin.png"; PICK= fh-workspace-bg menu
+check bash -c '[[ -s $1 && -s $2 && $1 != "$2" ]]' _ "$before" "$(icon twin.png)"; rm "$HOME/Wallpapers/twin.png"
+# pruning: unused for a month goes, in use stays however old
+touch -d '40 days ago' "$thumbs/gone.jpg" "$(icon blue.png)"; fh-workspace-bg thumbnails
+check bash -c '[[ ! -e $1 && -s $2 ]]' _ "$thumbs/gone.jpg" "$(icon blue.png)"
+# someone else is making thumbnails and takes long: the picker opens anyway
+(flock 7; sleep 6) 7>"$thumbs/.lock" &
+s=$SECONDS; rm -f "$t/offered"; PICK= FH_THUMBNAIL_WAIT=1 fh-workspace-bg menu; check test $((SECONDS - s)) -le 3 -a -s "$t/offered"; wait $!
+# the list cannot be written: says so and does not open an old one
+mv "$list" "$list.old"; mkdir -p "$list/x"; rm -f "$t/offered"; PICK= fh-workspace-bg menu
+check bash -c 'grep -q "Could not list" "$1" && [[ ! -e $2 ]]' _ "$t/notified" "$t/offered"
+rm -r "$list"; mv "$list.old" "$list"; rm -f "$list".[0-9]*
+check env -u XDG_RUNTIME_DIR bash -c '! fh-workspace-bg menu'
+PICK="it's \$(x).png" fh-workspace-bg menu; check cmp "$t/blue.png" "$store/ws-1"
+odd=$'new\nline %VALUE% %CLIPBOARD%.png'; cp "$t/my red.png" "$HOME/Wallpapers/$odd"
+PICK=$odd fh-workspace-bg menu; check cmp "$t/my red.png" "$store/ws-1"
+# nothing from a file reaches a command line: the action is fixed, entries carry none
+check grep -qxF 'Actions = { activate = "fh-workspace-bg pick" }' /etc/xdg/elephant/menus/fhbackgrounds.lua
+check jq -e 'all(.[]; keys == ["Icon", "Text", "Value"])' "$list"
 PICK=$pic fh-workspace-bg menu
 # the elephant menu hands exactly these entries on (jsonDecode is elephant's; stubbed by counting Text keys)
 check test "$(lua -e 'jsonDecode = function(s) local t = {}; for _ in s:gmatch("\"Text\"") do t[#t + 1] = {} end; return t end
