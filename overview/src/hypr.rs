@@ -172,6 +172,25 @@ impl State {
         Ok(State::parse(&m, &w, &c))
     }
 
+    /// Keep only what the focused monitor shows (`--workspace`): its active
+    /// workspace and, when one is open over it, its special workspace. Every
+    /// other monitor goes too, so it gets no overlay.
+    pub fn retain_current_workspace(&mut self) {
+        let Some(m) = self
+            .monitors
+            .iter()
+            .find(|m| m.focused)
+            .or(self.monitors.first())
+            .cloned()
+        else {
+            return;
+        };
+        let shown = |ws: &str| ws == m.active_ws || Some(ws) == m.special_ws.as_deref();
+        self.monitors.retain(|x| x.name == m.name);
+        self.workspaces.retain(|w| shown(&w.name));
+        self.windows.retain(|w| shown(&w.workspace));
+    }
+
     pub fn workspace(&self, name: &str) -> Option<&Workspace> {
         self.workspaces.iter().find(|w| w.name == name)
     }
@@ -267,6 +286,28 @@ mod tests {
         assert_eq!(sp.monitor, "DP-2");
         assert!(s.workspace("special:scratch").unwrap().special);
         assert_eq!(s.workspace("special:scratch").unwrap().id, None);
+    }
+
+    #[test]
+    fn current_workspace_only() {
+        let addrs = |s: &State| -> Vec<u64> { s.windows.iter().map(|w| w.addr).collect() };
+        // eDP-1 is focused and shows workspace 3
+        let mut s = fixture();
+        s.retain_current_workspace();
+        assert_eq!(s.monitors.len(), 1);
+        assert_eq!(s.monitors[0].name, "eDP-1");
+        assert_eq!(addrs(&s), [0xa2, 0xa3]);
+        // DP-2 shows 10 with the scratch special workspace open over it: both
+        let mut s = fixture();
+        for m in s.monitors.iter_mut() {
+            m.focused = m.name == "DP-2";
+        }
+        s.retain_current_workspace();
+        assert_eq!(s.monitors[0].name, "DP-2");
+        assert_eq!(addrs(&s), [0xa4, 0xa6]);
+        let mut ws: Vec<_> = s.workspaces.iter().map(|w| w.name.as_str()).collect();
+        ws.sort();
+        assert_eq!(ws, ["10", "special:scratch"]);
     }
 
     #[test]

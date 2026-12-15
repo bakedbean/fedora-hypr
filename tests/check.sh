@@ -271,6 +271,7 @@ check bash -c 'DOCKER_HOST=unix:///nonexistent timeout 10 waybar-docker | jq -e 
 check command -v fedora-hypr-overview
 check grep -q '^fedora-hypr-overview "\$@"' /usr/bin/fh-window-overview
 check bash -c 'fedora-hypr-overview --help | grep -q -- --close'
+check bash -c 'fedora-hypr-overview --help | grep -q -- --workspace'
 # everything it dlopens (EGL/GLES/wayland-egl/gbm, libwayland for the shared connection) and its font
 for l in libEGL.so.1 libGLESv2.so.2 libwayland-egl.so.1 libgbm.so.1 libwayland-client.so.0; do
   check bash -c "ldconfig -p | grep -q '$l '"
@@ -283,6 +284,12 @@ check jq -e '[.[].monitor] == ["eDP-1", "DP-2"]' <<<"$ovl"
 check jq -e '[.[1].sections[].label] == ["10", "mail", "scratch (special)"] and ([.[0].sections[].active] == [false, true])' <<<"$ovl"
 check jq -e '[.[].sections[].windows[].address] | sort == ["0xa1","0xa2","0xa3","0xa4","0xa5","0xa6"]' <<<"$ovl"
 check jq -e '{"eDP-1": [1600, 1000], "DP-2": [1440, 2560]} as $s | all(.[]; .monitor as $m | all(.sections[].windows[].tile; .[0] >= 0 and .[1] >= 0 and .[0] + .[2] <= $s[$m][0] and .[1] + .[3] <= $s[$m][1]))' <<<"$ovl"
+# --workspace (the swipe down): only the focused monitor (eDP-1) and its active workspace 3,
+# whichever side of --dump-layout the flag is on
+ovw=$(timeout 10 fedora-hypr-overview --workspace --dump-layout /tests/fixtures/overview 2>/dev/null)
+check jq -e '[.[].monitor] == ["eDP-1"] and [.[0].sections[] | {label, active}] == [{"label": "3", "active": true}]' <<<"$ovw"
+check jq -e '[.[].sections[].windows[].address] == ["0xa2","0xa3"]' <<<"$ovw"
+check bash -c 'cmp <(timeout 10 fedora-hypr-overview --dump-layout /tests/fixtures/overview --workspace) <(printf "%s\n" "$1")' _ "$ovw"
 # no compositor: it exits 2 (fh-window-overview then falls back to Walker); --close with nothing open is a no-op
 check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY -u HYPRLAND_INSTANCE_SIGNATURE XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview; test $? -eq 2'
 check bash -c 'rt=$(mktemp -d); env -u WAYLAND_DISPLAY XDG_RUNTIME_DIR=$rt timeout 10 fedora-hypr-overview --close'
