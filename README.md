@@ -115,6 +115,14 @@ for the same view of just the current workspace's windows (on the focused monito
 workspace open over it); on an empty workspace it shows nothing. The three-finger left/right
 workspace swipe in your `input.lua` is unaffected.
 
+**Workspace backgrounds:** `SUPER + CTRL + ALT + SPACE` (or Style → Workspace Background in the
+`fh-menu`) gives the current workspace its own background, picked from `~/Wallpapers`, `~/Pictures` and
+the theme's images; "Use Theme Background" undoes it. From a terminal: `fh-workspace-bg set 2 photo.jpg`,
+`fh-workspace-bg clear 2`, `fh-workspace-bg list`. The image is copied, so it survives the original being
+moved, and it stays the same when you change themes; workspaces without one show the theme's background.
+The lock screen always uses the theme's. To change the fade between images, set `AWWW_TRANSITION`
+(`none` turns it off) or `AWWW_TRANSITION_DURATION` (seconds) with `hl.env` in `~/.config/hypr/envs.lua`.
+
 **Editor:** Neovim (`nvim`) is the system default for `EDITOR` and `VISUAL`, in login
 shells and desktop services. Override them in your shell config or
 `~/.config/environment.d/90-editor.conf` for desktop services.
