@@ -430,8 +430,11 @@ monitor gets a full-screen layer surface (OVERLAY, namespace `fedora-hypr-overvi
 named, then special), each window a tile. Click/Enter/Space focuses the window (Hyprland switches to its
 workspace); arrows, `hjkl` and Tab move the selection, across monitors too; middle click, the close button
 on the hovered tile, `q` or Delete close a window; Esc or a click outside closes. Running it again closes it
-(a unix socket per Hyprland instance in `$XDG_RUNTIME_DIR`, owned by whoever holds the flock on its `.lock` file, so racing starts never give two overlays), so both bindings toggle; the three-finger swipe
-down runs `--close`. If it cannot start at all (exit 2: no Wayland/EGL/layer shell) the wrapper falls back to
+(a unix socket per Hyprland instance in `$XDG_RUNTIME_DIR`, owned by whoever holds the flock on its `.lock` file, so racing starts never give two overlays), so both bindings toggle. The three-finger swipe
+down runs `--workspace`: only the focused monitor's active workspace (plus a special workspace open over
+it), on that monitor alone (`State::retain_current_workspace`, applied right after the hyprctl query so
+everything downstream sees the smaller state); an empty workspace exits 0 without an overlay. Either swipe
+closes whichever mode is open. `--close` still exists (only ever closes) but nothing binds it. If it cannot start at all (exit 2: no Wayland/EGL/layer shell) the wrapper falls back to
 `walker -m windows`.
 
 Modules: `hypr.rs` (hyprctl JSON → monitors/workspaces/windows; focus and close via the Lua dispatcher with

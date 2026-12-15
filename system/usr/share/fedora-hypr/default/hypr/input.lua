@@ -26,7 +26,8 @@ hl.config({
 })
 
 -- Three-finger swipe up: every window on every workspace with live previews, like
--- Mission Control; again (or down) to close it. Picking one jumps to its workspace.
+-- Mission Control. Swipe down: the same, for the current workspace's windows only.
+-- Either swipe closes whichever is open. Picking one jumps to its workspace.
 -- (The horizontal workspace swipe is in the user's ~/.config/hypr/input.lua.)
 hl.gesture({
   fingers = 3,
@@ -39,6 +40,6 @@ hl.gesture({
   fingers = 3,
   direction = "down",
   action = function()
-    hl.exec_cmd("fh-window-overview --close")
+    hl.exec_cmd("fh-window-overview --workspace")
   end,
 })

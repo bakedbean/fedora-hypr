@@ -52,13 +52,14 @@ while IFS= read -r keys; do
 done <<<"$skel_only"
 
 echo "binds_test: $total binds scanned"
-# Window overview: three-finger swipe up and SUPER + CTRL + UP both open it, and
+# Window overview: three-finger swipe up and SUPER + CTRL + UP both open it, swipe
+# down opens it for the current workspace (and closes either), and
 # the horizontal workspace swipe is still there.
 gestures=$(HOME=$h FH_PATH=/usr/share/fedora-hypr FH_DUMP_GESTURES=1 lua "$(dirname "$0")/hypr_binds.lua") \
   || { echo "FAIL evaluating hyprland.lua for gestures"; fail=1; }
 if grep -qxF $'3\tup\texec:fh-window-overview' <<<"$gestures"; then echo "PASS 3-finger swipe up opens fh-window-overview"
 else echo "FAIL 3-finger swipe up gesture: $gestures"; fail=1; fi
-if grep -qxF $'3\tdown\texec:fh-window-overview --close' <<<"$gestures"; then echo "PASS 3-finger swipe down closes the overview"
+if grep -qxF $'3\tdown\texec:fh-window-overview --workspace' <<<"$gestures"; then echo "PASS 3-finger swipe down opens the current-workspace overview"
 else echo "FAIL 3-finger swipe down gesture: $gestures"; fail=1; fi
 if grep -qxF $'3\thorizontal\tworkspace' <<<"$gestures"; then echo "PASS 3-finger horizontal workspace swipe"
 else echo "FAIL 3-finger horizontal workspace swipe missing"; fail=1; fi
