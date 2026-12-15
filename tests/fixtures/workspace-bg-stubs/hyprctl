@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Stub for tests/workspace_bg_test.sh: two monitors, their active workspaces from $STUB_DIR/ws{1,2}.
+[[ -z ${HYPRCTL_FAIL:-} && ! -e $STUB_DIR/gone ]] || exit 1
+case $1 in
+monitors) jq -n --arg a "$(cat "$STUB_DIR/ws1")" --arg b "$(cat "$STUB_DIR/ws2")" \
+  '[{name:"eDP-1",activeWorkspace:{name:$a}},{name:"DP-2",activeWorkspace:{name:$b}}]' ;;
+activeworkspace) jq -n --arg a "$(cat "$STUB_DIR/ws1")" '{name:$a}' ;;
+esac

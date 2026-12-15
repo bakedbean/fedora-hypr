@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stub: records the options and picks $PICK.
+cat >"$STUB_DIR/offered"
+echo "$PICK"

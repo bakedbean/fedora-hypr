@@ -58,7 +58,7 @@ system/                    copied verbatim onto / in the image
   usr/share/glib-2.0/schemas/10-fedora-hypr.gschema.override   system-wide GSettings defaults (Nautilus/GTK show hidden files); compiled in 20-services.sh
 overview/                  Rust crate: the live window overview (fedora-hypr-overview); unit tests run in the build
 tools/overview-proto/      the throwaway capture prototype it grew from (not built; docs/overview-capture-prototype.md)
-tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
+tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, workspace_bg_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
                            migrates tests/fixtures/legacy-hypr (an old .conf account) end to end
 tests/hypr_binds.lua       evaluates hyprland.lua against a recording `hl` stub; binds_test.sh reads its output
@@ -479,12 +479,27 @@ on a live desktop: always `--timeout N`. `-v` logs buffers and per-window captur
 Not handled in v1: windows opened while it is open (they appear next time), title changes, the
 hyprland_toplevel_export fallback protocol (Hyprland 0.57 has the ext ones), key repeat.
 
+## Wallpapers
+
+`awww-daemon` (swww's successor) draws the wallpaper; `fh-workspace-bg` decides which one. Neither Hyprland nor
+the old `swaybg` can do it per workspace, so `fh-workspace-bg watch` (autostart.lua) follows Hyprland's event
+socket and runs `apply` on every switch: for each monitor, the active workspace's own image if it has one
+(`~/.config/fedora-hypr/workspace-backgrounds/ws-<URI-encoded name>`, a copy, independent of the theme), else
+`current/background`. `apply` is stateless (compares with `awww query`), serialised by a per-session flock (every `awww` call under it has a timeout), and starts the
+daemon when it isn't running, so it is the only thing that does. `--force` re-sends an image whose path is
+unchanged: two themes can have the same `current/theme/backgrounds/<file>`. The daemon runs with `--no-cache`, or
+it would first show what it remembers for an output. The wallpaper is per monitor, so it fades in place while the
+windows slide. `watch` takes socat's own "starting data transfer loop" notice as the cue to apply, reconnects if the
+socket drops, and ends when Hyprland stops answering. `tests/workspace_bg_test.sh` covers the logic with stub `hyprctl`/`awww`. When testing the real
+thing in a nested session, unset `WAYLAND_DISPLAY` until the nested compositor is up: `fh-theme-set` with the
+host's socket starts an `awww-daemon` on the real desktop.
+
 ## Package sourcing
 
 Hyprland is **not in Fedora repos** (retired since F43 after a hyprutils SONAME break).
 Sources, all pinned in `build/repos/*.repo` with `includepkgs`:
 - `lionheartp/Hyprland` (capital H) — hyprland, hyprlock, hypridle, hyprpicker, hyprsunset, hyprpolkitagent, hyprshot,
-  hyprland-guiutils, xdg-desktop-portal-hyprland, uwsm, **and** the libs they link (hyprutils, hyprlang, hyprgraphics,
+  hyprland-guiutils, xdg-desktop-portal-hyprland, uwsm, awww, **and** the libs they link (hyprutils, hyprlang, hyprgraphics,
   aquamarine, hyprcursor, hyprwire, hyprtoolkit) (F44 + F45 chroots). The whole stack comes from one COPR:
   hyprland/hyprlock/hypridle must agree on the lib versions, so never mix in another Hyprland COPR. Its `includepkgs`
   matters: the COPR also ships kitty, gpu-screen-recorder, wayland-protocols, qt6ct, quickshell… that would shadow

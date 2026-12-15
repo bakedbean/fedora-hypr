@@ -19,7 +19,6 @@ xdg-terminal-exec
 lua
 waybar
 mako
-swaybg
 grim
 slurp
 wl-clipboard
