@@ -3,11 +3,12 @@
 # (fedora-hypr-overview, built from overview/ in the source repo). Picking a window
 # focuses it, switching to its workspace. Running this while it is open closes it, so
 # the bindings toggle it: three-finger swipe up (default/hypr/input.lua) and
-# SUPER + CTRL + UP (default/hypr/bindings/utilities.lua); --close (the swipe down)
-# only ever closes.
+# SUPER + CTRL + UP (default/hypr/bindings/utilities.lua). The swipe down passes
+# --workspace: only the current workspace's windows. --close only ever closes.
 #
 # If the overview cannot start at all (exit 2: no EGL, no layer shell, ...), fall back
-# to Walker's window list so the binding still does something useful.
+# to Walker's window list so the binding still does something useful. That list has
+# every window, --workspace or not: Walker cannot narrow it to one workspace.
 fedora-hypr-overview "$@"
 rc=$?
 if [[ $rc -eq 2 && " $* " != *" --close "* ]]; then

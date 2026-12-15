@@ -3,6 +3,9 @@
 //! panels holding live previews of their windows; picking one focuses it
 //! (switching to its workspace).
 //!
+//! `--workspace` shows only the focused monitor's current workspace (and a
+//! special workspace open over it), on that monitor alone.
+//!
 //! Running it again while it is open closes it (the gesture and the key toggle
 //! it). Always closable: Esc, a click outside the tiles, the toggle, the layer
 //! surface's `closed`, an idle timeout and a watchdog that ends a stuck main
@@ -35,11 +38,13 @@ use wayland_protocols_wlr::layer_shell::v1::client::{zwlr_layer_shell_v1, zwlr_l
 
 use app::{App, Out, Phase, Win};
 
-const USAGE: &str = "usage: fedora-hypr-overview [--close] [--timeout SECS] [--idle SECS] [-v]
-       fedora-hypr-overview --dump-layout DIR
+const USAGE: &str = "usage: fedora-hypr-overview [--workspace] [--close] [--timeout SECS] [--idle SECS] [-v]
+       fedora-hypr-overview [--workspace] --dump-layout DIR
 
 Shows every window on every workspace with live previews; picking one focuses
 it. If it is already open, it closes instead (--close: only ever close).
+--workspace: only the windows on the current workspace (the focused monitor's,
+with a special workspace open over it); with none there it exits at once.
 
   click, Enter, Space     focus the window
   arrows, h/j/k/l, Tab    move the selection
@@ -54,6 +59,8 @@ it. If it is already open, it closes instead (--close: only ever close).
 
 struct Opts {
     close_only: bool,
+    /// --workspace: only the focused monitor's current workspace
+    workspace_only: bool,
     timeout: Option<f64>,
     idle: f64,
     verbose: bool,
@@ -69,12 +76,14 @@ fn die(msg: &str) -> ! {
 fn parse_args() -> Opts {
     let mut o = Opts {
         close_only: false,
+        workspace_only: false,
         timeout: None,
         idle: 120.0,
         verbose: false,
         pick: None,
     };
     let mut args = std::env::args().skip(1);
+    let mut dump: Option<String> = None;
     let num = |v: Option<String>, what: &str| -> f64 {
         v.and_then(|s| s.parse::<f64>().ok())
             .filter(|n| n.is_finite() && *n > 0.0)
@@ -83,6 +92,7 @@ fn parse_args() -> Opts {
     while let Some(a) = args.next() {
         match a.as_str() {
             "--close" => o.close_only = true,
+            "--workspace" => o.workspace_only = true,
             "--timeout" => o.timeout = Some(num(args.next(), "--timeout")),
             "--idle" => o.idle = num(args.next(), "--idle"),
             "-v" | "--verbose" => o.verbose = true,
@@ -93,7 +103,7 @@ fn parse_args() -> Opts {
                         .unwrap_or_else(|| die("--pick needs a window address")),
                 )
             }
-            "--dump-layout" => dump_layout(args.next()),
+            "--dump-layout" => dump = Some(args.next().unwrap_or_else(|| die("--dump-layout needs a directory"))),
             "-h" | "--help" => {
                 println!("{USAGE}");
                 std::process::exit(0)
@@ -101,17 +111,23 @@ fn parse_args() -> Opts {
             _ => die(&format!("unknown argument {a}\n{USAGE}")),
         }
     }
+    if let Some(dir) = dump {
+        dump_layout(dir, o.workspace_only)
+    }
     o
 }
 
-fn dump_layout(dir: Option<String>) -> ! {
-    let dir = PathBuf::from(dir.unwrap_or_else(|| die("--dump-layout needs a directory")));
+fn dump_layout(dir: String, workspace_only: bool) -> ! {
+    let dir = PathBuf::from(dir);
     let read = |f: &str| -> serde_json::Value {
         let p = dir.join(f);
         let s = std::fs::read_to_string(&p).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())));
         serde_json::from_str(&s).unwrap_or_else(|e| die(&format!("{}: {e}", p.display())))
     };
-    let st = hypr::State::parse(&read("monitors.json"), &read("workspaces.json"), &read("clients.json"));
+    let mut st = hypr::State::parse(&read("monitors.json"), &read("workspaces.json"), &read("clients.json"));
+    if workspace_only {
+        st.retain_current_workspace();
+    }
     let font = text::Font::load();
     let measure = |s: &str| match &font {
         Some(f) => f.measure(s, app::LABEL_PX) as f64,
@@ -312,6 +328,15 @@ fn main() {
         Ok(Err(e)) => die(&e),
         Err(_) => die("hyprctl query panicked"),
     };
+    if o.workspace_only {
+        app.st.retain_current_workspace();
+        // an empty workspace: nothing to pick from, so no overlay at all
+        if app.st.windows.is_empty() {
+            app.log("no windows on the current workspace");
+            let _ = std::fs::remove_file(&sock_path);
+            std::process::exit(0);
+        }
+    }
     app.font = font_thread.join().ok().flatten();
     if app.font.is_none() {
         eprintln!("fedora-hypr-overview: no font found (fc-match); labels are left out");

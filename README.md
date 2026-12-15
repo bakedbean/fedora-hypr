@@ -109,8 +109,10 @@ up; it retries every minute until every app is present. Watch it with
 **Window overview:** swipe up with three fingers (or `SUPER + CTRL + UP`) to see every window on
 every workspace, live, grouped by workspace on each monitor; click one (or pick it with the arrow keys
 and Enter) and you land on its workspace with it focused. Middle click, the × on the hovered window,
-`q` or Delete close a window. Esc, a click outside, swiping down or the same gesture/key again close
-the overview (`fh-window-overview`, which runs `fedora-hypr-overview`). The three-finger left/right
+`q` or Delete close a window. Esc, a click outside, either three-finger swipe or the key again close
+the overview (`fh-window-overview`, which runs `fedora-hypr-overview`). Swipe down with three fingers
+for the same view of just the current workspace's windows (on the focused monitor, plus a special
+workspace open over it); on an empty workspace it shows nothing. The three-finger left/right
 workspace swipe in your `input.lua` is unaffected.
 
 **Editor:** Neovim (`nvim`) is the system default for `EDITOR` and `VISUAL`, in login
