@@ -7,7 +7,8 @@
 # --workspace: only the current workspace's windows. --close only ever closes.
 #
 # If the overview cannot start at all (exit 2: no EGL, no layer shell, ...), fall back
-# to Walker's window list so the binding still does something useful.
+# to Walker's window list so the binding still does something useful. That list has
+# every window, --workspace or not: Walker cannot narrow it to one workspace.
 fedora-hypr-overview "$@"
 rc=$?
 if [[ $rc -eq 2 && " $* " != *" --close "* ]]; then

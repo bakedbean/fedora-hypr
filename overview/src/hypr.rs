@@ -175,20 +175,29 @@ impl State {
     /// Keep only what the focused monitor shows (`--workspace`): its active
     /// workspace and, when one is open over it, its special workspace. Every
     /// other monitor goes too, so it gets no overlay.
+    ///
+    /// No monitor focused: the first stands in and is marked focused, so its
+    /// overlay takes the keyboard. No monitor at all: nothing is left, which
+    /// the caller treats as an empty workspace. A workspace (and so its
+    /// windows) must also be on that monitor: the three hyprctl queries run in
+    /// parallel, and one that moved monitors between them would otherwise be
+    /// kept with no section to show it in.
     pub fn retain_current_workspace(&mut self) {
-        let Some(m) = self
+        let Some(mut m) = self
             .monitors
             .iter()
             .find(|m| m.focused)
             .or(self.monitors.first())
             .cloned()
         else {
+            *self = State::default();
             return;
         };
-        let shown = |ws: &str| ws == m.active_ws || Some(ws) == m.special_ws.as_deref();
-        self.monitors.retain(|x| x.name == m.name);
-        self.workspaces.retain(|w| shown(&w.name));
-        self.windows.retain(|w| shown(&w.workspace));
+        m.focused = true;
+        let shown = |ws: &str, mon: &str| mon == m.name && (ws == m.active_ws || Some(ws) == m.special_ws.as_deref());
+        self.workspaces.retain(|w| shown(&w.name, &w.monitor));
+        self.windows.retain(|w| shown(&w.workspace, &w.monitor));
+        self.monitors = vec![m];
     }
 
     pub fn workspace(&self, name: &str) -> Option<&Workspace> {
@@ -308,6 +317,38 @@ mod tests {
         let mut ws: Vec<_> = s.workspaces.iter().map(|w| w.name.as_str()).collect();
         ws.sort();
         assert_eq!(ws, ["10", "special:scratch"]);
+    }
+
+    #[test]
+    fn current_workspace_without_a_focused_monitor() {
+        // the first monitor stands in, and takes the keyboard
+        let mut s = fixture();
+        for m in s.monitors.iter_mut() {
+            m.focused = false;
+        }
+        s.retain_current_workspace();
+        assert_eq!((s.monitors[0].name.as_str(), s.monitors[0].focused), ("eDP-1", true));
+        assert_eq!(s.windows.len(), 2);
+        // no monitor at all: nothing to show
+        let mut s = fixture();
+        s.monitors.clear();
+        s.retain_current_workspace();
+        assert!(s.windows.is_empty() && s.monitors.is_empty());
+    }
+
+    #[test]
+    fn current_workspace_that_moved_monitors_mid_query() {
+        // monitors still says eDP-1 shows 3; workspaces (and so the clients)
+        // already put 3 on DP-2: no section could show it, so nothing is kept
+        let mut s = fixture();
+        for w in s.workspaces.iter_mut().filter(|w| w.name == "3") {
+            w.monitor = "DP-2".into();
+        }
+        for c in s.windows.iter_mut().filter(|c| c.workspace == "3") {
+            c.monitor = "DP-2".into();
+        }
+        s.retain_current_workspace();
+        assert!(s.windows.is_empty());
     }
 
     #[test]

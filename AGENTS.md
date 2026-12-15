@@ -434,7 +434,8 @@ on the hovered tile, `q` or Delete close a window; Esc or a click outside closes
 down runs `--workspace`: only the focused monitor's active workspace (plus a special workspace open over
 it), on that monitor alone (`State::retain_current_workspace`, applied right after the hyprctl query so
 everything downstream sees the smaller state); an empty workspace exits 0 without an overlay. Either swipe
-closes whichever mode is open. `--close` still exists (only ever closes) but nothing binds it. If it cannot start at all (exit 2: no Wayland/EGL/layer shell) the wrapper falls back to
+closes whichever mode is open. `--close` still exists (only ever closes) but nothing binds it. The Walker
+fallback (exit 2) lists every window even for `--workspace`, deliberately: a degraded swipe beats a dead one. If it cannot start at all (exit 2: no Wayland/EGL/layer shell) the wrapper falls back to
 `walker -m windows`.
 
 Modules: `hypr.rs` (hyprctl JSON → monitors/workspaces/windows; focus and close via the Lua dispatcher with
