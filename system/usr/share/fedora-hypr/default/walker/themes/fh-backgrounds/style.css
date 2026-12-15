@@ -1,0 +1,16 @@
+/* The user's fh-default look, with room around the thumbnails. Found through the symlink in
+   ~/.config/walker/themes (see AGENTS.md, "Wallpapers"), so the path is relative to that. */
+@import "../fh-default/style.css";
+
+.item-box {
+  padding: 6px 8px;
+}
+
+.item-image {
+  margin: 0;
+  -gtk-icon-transform: none;
+}
+
+child:selected {
+  background: alpha(@text, 0.2);
+}

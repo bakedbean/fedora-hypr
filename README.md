@@ -116,8 +116,8 @@ workspace open over it); on an empty workspace it shows nothing. The three-finge
 workspace swipe in your `input.lua` is unaffected.
 
 **Workspace backgrounds:** `SUPER + CTRL + ALT + SPACE` (or Style → Workspace Background in the
-`fh-menu`) gives the current workspace its own background, picked from `~/Wallpapers`, `~/Pictures` and
-the theme's images; "Use Theme Background" undoes it. From a terminal: `fh-workspace-bg set 2 photo.jpg`,
+`fh-menu`) gives the current workspace its own background, picked from a list with thumbnails of `~/Wallpapers`,
+`~/Pictures` and the theme's images; "Use theme background" undoes it. From a terminal: `fh-workspace-bg set 2 photo.jpg`,
 `fh-workspace-bg clear 2`, `fh-workspace-bg list`. The image is copied, so it survives the original being
 moved, and it stays the same when you change themes; workspaces without one show the theme's background.
 The lock screen always uses the theme's. To change the fade between images, set `AWWW_TRANSITION`

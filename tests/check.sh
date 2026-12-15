@@ -197,6 +197,13 @@ check test -f /etc/skel/.config/walker/themes/fh-default/style.css
 # Walker hides "Waiting for elephant..." only on the window of the theme active when it first
 # connects, so a theme that leaves the hint visible keeps showing it beside real results.
 check python3 -c 'import sys, xml.etree.ElementTree as E; h = [o for o in E.parse(sys.argv[1]).iter("object") if o.get("id") == "ElephantHint"]; sys.exit(not (len(h) == 1 and any(p.get("name") == "visible" and p.text == "false" for p in h[0].findall("property"))))' /etc/skel/.config/walker/themes/fh-default/layout.xml
+# the background picker's theme: hint hidden too, one column (see the file), and reachable: from skel, and
+# linked by autostart.lua before Walker starts for older accounts
+check python3 -c 'import sys, xml.etree.ElementTree as E; d = {o.get("id"): {p.get("name"): p.text for p in o.findall("property")} for o in E.parse(sys.argv[1]).iter("object")}; sys.exit(not (d["ElephantHint"]["visible"] == "false" and d["List"]["max_columns"] == "1"))' /usr/share/fedora-hypr/default/walker/themes/fh-backgrounds/layout.xml
+check python3 -c 'import sys, xml.etree.ElementTree as E; ids = {o.get("id") for o in E.parse(sys.argv[1]).iter("object")}; sys.exit(not {"ItemBox", "ItemImage", "ItemText"} <= ids)' /usr/share/fedora-hypr/default/walker/themes/fh-backgrounds/item_menus-fhbackgrounds.xml
+check test -f /etc/skel/.config/walker/themes/fh-backgrounds/style.css
+check bash -c 'h=$(mktemp -d); c=$(grep -oP "^start\t\Kmkdir -p ~/.config/walker/themes; .*(?=; cd; uwsm-app)" <<<"$1") && HOME=$h sh -c "$c"; test -f $h/.config/walker/themes/fh-backgrounds/style.css && rm $h/.config/walker/themes/fh-backgrounds && ln -s /mine $h/.config/walker/themes/fh-backgrounds && { HOME=$h sh -c "$c"; test "$(readlink $h/.config/walker/themes/fh-backgrounds)" = /mine; }' _ "$(h=$(mktemp -d) && cp -r /etc/skel/. "$h" && HOME=$h FH_PATH=/usr/share/fedora-hypr lua /tests/hypr_autostart.lua)"
+check bash -c 'HOME=$(mktemp -d) elephant listproviders 2>/dev/null | grep -q "menus:fhbackgrounds$"'
 # fh-window-overview falls back to walker -m windows when the overview cannot start: the
 # elephant provider must ship
 check test -f /etc/xdg/elephant/providers/windows.so

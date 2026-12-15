@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- One background: its thumbnail beside its name. -->
+<interface>
+  <requires lib="gtk" version="4.0"></requires>
+  <object class="GtkBox" id="ItemBox">
+    <style>
+      <class name="item-box"></class>
+    </style>
+    <property name="orientation">horizontal</property>
+    <property name="spacing">18</property>
+    <child>
+      <object class="GtkPicture" id="ItemImage">
+        <style>
+          <class name="item-image"></class>
+        </style>
+        <property name="width-request">176</property>
+        <property name="height-request">110</property>
+        <property name="can-shrink">true</property>
+        <property name="content-fit">cover</property>
+      </object>
+    </child>
+    <child>
+      <object class="GtkLabel" id="ItemText">
+        <style>
+          <class name="item-text"></class>
+        </style>
+        <property name="ellipsize">middle</property>
+        <property name="hexpand">true</property>
+        <property name="xalign">0</property>
+      </object>
+    </child>
+  </object>
+</interface>

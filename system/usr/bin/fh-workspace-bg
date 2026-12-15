@@ -16,6 +16,7 @@
 set -uo pipefail
 
 store="$HOME/.config/fedora-hypr/workspace-backgrounds"
+thumbs="${XDG_CACHE_HOME:-$HOME/.cache}/fedora-hypr/background-thumbnails"
 theme_bg="$HOME/.config/fedora-hypr/current/background"
 
 # awww's own variables, so a user can export another transition.
@@ -155,42 +156,120 @@ list() {
   done
 }
 
+# Every image on offer, NUL-separated.
+images() {
+  local pictures theme dir
+  pictures=$(xdg-user-dir PICTURES 2>/dev/null)
+  [[ -n $pictures && $pictures != "$HOME" && $pictures != "$HOME/" ]] || pictures="$HOME/Pictures"
+  theme=$(cat "$HOME/.config/fedora-hypr/current/theme.name" 2>/dev/null)
+  for dir in "$HOME/Wallpapers" "$pictures" "$HOME/.config/fedora-hypr/backgrounds/$theme" \
+    "$HOME/.config/fedora-hypr/current/theme/backgrounds"; do
+    # hidden entries are skipped below $dir only: $dir itself is under ~/.config
+    find -L "$dir" -mindepth 1 -maxdepth 2 -name '.*' -prune -o -type f \
+      \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.jxl' -o -iname '*.gif' \) \
+      -print0 2>/dev/null | sort -z
+  done
+}
+
+# The thumbnail's path for an image: a new one whenever the image changes.
+thumb_for() {
+  printf '%s\n' "$thumbs/$(stat -Lc '%d-%i-%.Y-%s' -- "$1" 2>/dev/null).jpg"
+}
+
+make_thumb() {
+  local out tmp
+  out=$(thumb_for "$1")
+  if [[ -e $out || -e $out.failed ]]; then
+    touch -c -- "$out" "$out.failed" # still in use: see the pruning
+    return 0
+  fi
+  # Through a temporary name: Walker aborts on a half-written image. A failure is remembered, so a
+  # bad image costs its time once.
+  tmp="$out.$BASHPID"
+  if timeout 10 magick -limit memory 256MiB -limit map 512MiB -limit disk 1GiB -limit thread 1 \
+    -define jpeg:size=704x440 "$1[0]" -auto-orient -background black \
+    -thumbnail 352x220^ -gravity center -extent 352x220 -flatten -quality 85 "jpg:$tmp" 2>/dev/null; then
+    mv -f -- "$tmp" "$out"
+  else
+    rm -f -- "$tmp"
+    : >"$out.failed"
+  fi
+}
+
+make_thumbs() {
+  mkdir -p "$thumbs" || return 1
+  # One run at a time (login's and the picker's would do the same work twice); a later one finds it done.
+  exec 8>"$thumbs/.lock"
+  flock 8
+  export thumbs
+  export -f make_thumb thumb_for
+  images | xargs -0 -r -n8 -P4 bash -c 'for image; do make_thumb "$image"; done' _
+  # Not on offer for a month: the image is gone, or was another theme's.
+  find "$thumbs" -type f ! -name .lock -mtime +30 -delete 2>/dev/null
+}
+
+# The picker's entries as elephant wants them. Value is what the choice means, for pick.
+entries() {
+  local workspace=$1 file label icon
+  local -A seen=()
+  {
+    if [[ -f $store/$(encode "$workspace") ]]; then
+      icon=$(thumb_for "$(readlink -f "$theme_bg")")
+      [[ -s $icon ]] || icon=
+      printf '%s\0' "Use theme background" "$icon" ""
+    fi
+    while IFS= read -r -d '' file; do
+      label="${file##*/}"
+      [[ -n ${seen[$label]:-} ]] && label="$label (${file%/*})"
+      seen[$label]=1
+      icon=$(thumb_for "$file")
+      [[ -s $icon ]] || icon=
+      printf '%s\0' "$label" "$icon" "$file"
+    done < <(images)
+  } | jq -Rs --arg workspace "$workspace" '
+    split("\u0000")[:-1] | [range(0; length; 3) as $i | {
+      Text: .[$i], Icon: .[$i + 1], Value: ({workspace: $workspace, image: .[$i + 2]} | tojson)
+    }]'
+}
+
+# A list with thumbnails in Walker; its entries come from the file through elephant
+# (/etc/xdg/elephant/menus/fhbackgrounds.lua), which gives the chosen one's Value to pick.
 menu() {
-  local workspace choice file label reset="󰁯  Use Theme Background"
-  local -A paths=()
-  local labels=()
+  local workspace list making
   workspace=$(current_workspace) || exit 1
+  # Per session, and only in the private runtime directory: whoever writes it decides what is picked.
+  [[ -n ${XDG_RUNTIME_DIR:-} && -O $XDG_RUNTIME_DIR ]] || die "no XDG_RUNTIME_DIR of our own"
+  list="$XDG_RUNTIME_DIR/fedora-hypr-backgrounds-${WAYLAND_DISPLAY//\//_}.json"
 
-  while IFS= read -r -d '' file; do
-    label="${file##*/}"
-    [[ -n ${paths[$label]:-} ]] && label="$label (${file%/*})"
-    paths[$label]=$file
-    labels+=("$label")
-  done < <(
-    pictures=$(xdg-user-dir PICTURES 2>/dev/null)
-    [[ -n $pictures && $pictures != "$HOME" && $pictures != "$HOME/" ]] || pictures="$HOME/Pictures"
-    theme=$(cat "$HOME/.config/fedora-hypr/current/theme.name" 2>/dev/null)
-    for dir in "$HOME/Wallpapers" "$pictures" "$HOME/.config/fedora-hypr/backgrounds/$theme" \
-      "$HOME/.config/fedora-hypr/current/theme/backgrounds"; do
-      # hidden entries are skipped below $dir only: $dir itself is under ~/.config
-      find -L "$dir" -mindepth 1 -maxdepth 2 -name '.*' -prune -o -type f \
-        \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.png' -o -iname '*.webp' -o -iname '*.avif' -o -iname '*.jxl' -o -iname '*.gif' \) \
-        -print0 2>/dev/null | sort -z
-    done
-  )
+  # Normally done already. With many new images, open after a few seconds with the thumbnails there
+  # are; the rest are made meanwhile, for the next time.
+  setsid "$0" thumbnails >/dev/null 2>&1 &
+  making=$!
+  timeout "${FH_THUMBNAIL_WAIT:-4}" tail --pid="$making" -s 0.05 -f /dev/null
 
-  [[ -f $store/$(encode "$workspace") ]] && labels=("$reset" "${labels[@]}")
-  if ((${#labels[@]} == 0)); then
+  if ! { entries "$workspace" >"$list.$$" && mv -fT "$list.$$" "$list"; } 2>/dev/null; then
+    rm -f "$list.$$"
+    notify-send "Could not list the backgrounds" "Writing $list failed" -t 4000
+    exit 1
+  fi
+  if [[ $(jq length "$list") == 0 ]]; then
     notify-send "No images found" "Put some in ~/Wallpapers or ~/Pictures" -t 4000
     exit 0
   fi
+  fh-launch-walker -m menus:fhbackgrounds -t fh-backgrounds --minheight 560 --maxheight 560 \
+    -p "Background for workspace $workspace…"
+}
 
-  choice=$(printf '%s\n' "${labels[@]}" | fh-launch-walker --dmenu -p "Background for workspace $workspace…")
-  if [[ $choice == "$reset" ]]; then
+# What the picker runs, with the chosen entry's Value on stdin: never in the command, where elephant
+# replaces %VALUE%, %CLIPBOARD%… even inside a file name. A failure is shown, there being no terminal.
+pick() {
+  local choice workspace image
+  choice=$(cat)
+  workspace=$(jq -er '.workspace' <<<"$choice") && image=$(jq -r '.image' <<<"$choice") || exit 1
+  if [[ -z $image ]]; then
     clear_image "$workspace"
-  elif [[ -n $choice && -n ${paths[$choice]:-} ]]; then
-    (set_image "$workspace" "${paths[$choice]}") || # a subshell: die would skip the notification
-      notify-send "Could not set the background" "${paths[$choice]}" -t 4000
+  else
+    (set_image "$workspace" "$image") || notify-send "Could not set the background" "$image" -t 4000
   fi
 }
 
@@ -206,6 +285,8 @@ is_relevant() {
 watch() {
   local event events
   local -a hotplug
+  # So that the picker opens at once the first time, too.
+  (nice -n 19 "$0" thumbnails >/dev/null 2>&1 &)
   # Reconnect if the connection drops; end when the compositor is gone.
   while :; do
     exec {events}< <(exec socat -d -d -U - "UNIX-CONNECT:$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket2.sock" 2>&1)
@@ -236,7 +317,9 @@ set) set_image "$@" ;;
 clear) clear_image "$@" ;;
 list) list ;;
 menu) menu ;;
+pick) pick ;;
 apply) apply "$@" ;;
 watch) watch ;;
+thumbnails) make_thumbs ;;
 *) usage ;;
 esac
