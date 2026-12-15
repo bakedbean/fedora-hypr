@@ -17,7 +17,13 @@ hl.on("hyprland.start", function()
   hl.exec_cmd(fh.launch("fcitx5 --disable notificationitem"))
   hl.exec_cmd(fh.launch("fh-workspace-bg watch"))
   hl.exec_cmd(fh.launch("elephant"))
-  hl.exec_cmd(fh.launch("env GSK_RENDERER=cairo walker --gapplication-service"))
+  -- Walker reads its themes once, at start, and only below ~/.config/walker and /etc/xdg; the link (also
+  -- in skel) gives accounts from before the background picker its theme. -T: never into a user's own copy.
+  hl.exec_cmd(
+    "mkdir -p ~/.config/walker/themes; "
+      .. "ln -sfnT /usr/share/fedora-hypr/default/walker/themes/fh-backgrounds ~/.config/walker/themes/fh-backgrounds; "
+      .. fh.launch("env GSK_RENDERER=cairo walker --gapplication-service")
+  )
   hl.exec_cmd("systemctl --user start hyprpolkitagent.service")
   hl.exec_cmd(fh.launch("swayosd-server"))
   hl.exec_cmd("fh-first-run")

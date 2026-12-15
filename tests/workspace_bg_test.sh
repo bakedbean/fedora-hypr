@@ -65,16 +65,31 @@ check env AWWW_HANG=1 bash -c 's=$SECONDS; ! fh-workspace-bg apply && ((SECONDS 
 fh-theme-set nord >/dev/null 2>&1
 pic=$(basename "$(readlink -f "$link")")
 mkdir -p "$HOME/Wallpapers/.hidden"; cp "$t/blue.png" "$HOME/Wallpapers/"; cp "$t/blue.png" "$HOME/Wallpapers/.hidden/no.png"
-cp "$t/not.png" "$HOME/Wallpapers/broken.png"
+cp "$t/not.png" "$HOME/Wallpapers/broken.png"; cp "$t/blue.png" "$HOME/Wallpapers/it's \$(x).png"
+list=$XDG_RUNTIME_DIR/fedora-hypr-backgrounds.json
+icon() { jq -r --arg t "$1" '.[] | select(.Text == $t) | .Icon' "$list"; }
 PICK=$pic fh-workspace-bg menu
 check grep -qxF "$pic" "$t/offered"
+check grep -q -- "-m menus:fhbackgrounds -t fh-backgrounds" "$t/walker-args"
+# thumbnails: complete images of one size; none for a file that is no image; remade when the image changes
+check test "$(magick identify -format '%m %wx%h' "$(icon "$pic")")" = "JPEG 352x220"
+check test -z "$(icon broken.png)"
+before=$(icon blue.png); magick -size 9x9 xc:green "$HOME/Wallpapers/blue.png"; PICK= fh-workspace-bg menu
+check bash -c '[[ -s $1 && -s $2 && $1 != "$2" ]]' _ "$before" "$(icon blue.png)"
+cp "$t/blue.png" "$HOME/Wallpapers/blue.png"
+check test -z "$(find "$HOME/.cache/fedora-hypr/background-thumbnails" -type f ! -name '*.jpg')"
+PICK="it's \$(x).png" fh-workspace-bg menu; check cmp "$t/blue.png" "$store/ws-1"   # no shell surprises
+PICK=$pic fh-workspace-bg menu
+# the elephant menu hands exactly these entries on (jsonDecode is elephant's; stubbed by counting Text keys)
+check test "$(lua -e 'jsonDecode = function(s) local t = {}; for _ in s:gmatch("\"Text\"") do t[#t + 1] = {} end; return t end
+  dofile("/etc/xdg/elephant/menus/fhbackgrounds.lua"); print(Name, #GetEntries())')" = "fhbackgrounds	$(jq length "$list")"
 check grep -qxF blue.png "$t/offered"
 check bash -c "! grep -q no.png '$t/offered'"
 check cmp "$(readlink -f "$link")" "$store/ws-1"
 PICK=broken.png fh-workspace-bg menu
 check grep -q "Could not set the background" "$t/notified"
 check cmp "$(readlink -f "$link")" "$store/ws-1"
-PICK="󰁯  Use Theme Background" fh-workspace-bg menu
+PICK="Use theme background" fh-workspace-bg menu
 check test ! -e "$store/ws-1"
 
 # watch: applies once connected, then on a workspace event, and ignores the rest

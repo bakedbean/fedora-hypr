@@ -9,8 +9,9 @@ fail=0
 # fh-default is excluded: it's the Walker theme id set in Task 6's
 # ~/.config/walker/config.toml (theme = "fh-default"), not a command — it
 # just happens to match the fh-<name> pattern this grep is scanning for.
+# fh-backgrounds is the background picker's Walker theme, likewise.
 for s in $(grep -rho 'fh-[a-z0-9-]*' /usr/share/fedora-hypr/default /etc/skel /usr/bin/fh-* | sort -u); do
-  [[ $s == fh-default ]] && continue
+  [[ $s == fh-default || $s == fh-backgrounds ]] && continue
   if [[ -x /usr/bin/$s ]]; then echo "PASS exists $s"; else echo "FAIL missing $s"; fail=1; fi
 done
 # 2. every script parses and passes shellcheck (warnings allowed, errors not)
