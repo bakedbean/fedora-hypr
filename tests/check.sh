@@ -269,6 +269,34 @@ check grep -q fh-branding-screensaver /usr/bin/fh-menu
 # tte can render the shipped logo without a tty (frame-rate 0 = no throttling, "print"
 # reveals the whole canvas and exits) -- a real behavioural check, not just --version
 check bash -c 'timeout 10 tte -i /usr/share/fedora-hypr/logo.txt --frame-rate 0 --no-eol print --final-gradient-stops ffffff </dev/null | grep -q .'
+# the wallpaper scene (screensaver/ crate): renders, is animated, and bows out (2) without Alacritty
+check command -v fedora-hypr-screensaver
+scene_moves() {
+  local t; t=$(mktemp -d)
+  fedora-hypr-screensaver --dump "$t/a.ppm" --at 1 --seed 1 && fedora-hypr-screensaver --dump "$t/b.ppm" --at 2 --seed 1 &&
+    [[ $(head -c 11 "$t/a.ppm" | tr '\n' ' ') == "P6 640 400 " ]] && ! cmp -s "$t/a.ppm" "$t/b.ppm"
+}
+check scene_moves
+check bash -c 'fedora-hypr-screensaver </dev/null >/dev/null 2>&1; test $? -eq 2'
+# in a fake Alacritty: sizes the cells, ends on a key, and leaves the terminal as it was
+check python3 /tests/screensaver_pty_test.py
+# fh-screensaver's rotation, with stubs: the scene gets its turn, tte its own, and tte steps in when
+# the scene cannot run
+screensaver_plays() {  # screensaver_plays <scene exit status> <SCENE_ODDS>; prints what was played
+  local t; t=$(mktemp -d); mkdir "$t/bin"
+  printf '#!/bin/bash\necho scene >>%s/log; exit %s\n' "$t" "$1" >"$t/bin/fedora-hypr-screensaver"
+  printf '#!/bin/bash\necho tte >>%s/log\n' "$t" >"$t/bin/tte"
+  printf '%s\n' '#!/bin/bash' '[[ $1 != activewindow ]] || echo "{\"class\":\"org.fedorahypr.screensaver\"}"' >"$t/bin/hyprctl"
+  printf '#!/bin/bash\n' >"$t/bin/pkill"
+  chmod +x "$t"/bin/*
+  sed "s/^SCENE_ODDS=.*/SCENE_ODDS=$2/" /usr/bin/fh-screensaver >"$t/fhs"
+  # stdin stays open and silent, like an idle keyboard
+  PATH=$t/bin:$PATH HOME=$t timeout 4 bash "$t/fhs" < <(sleep 5) >/dev/null 2>&1
+  sort -u "$t/log" | paste -sd' '
+}
+check test "$(screensaver_plays 0 1)" = scene
+check test "$(screensaver_plays 2 1)" = "scene tte"
+check test "$(screensaver_plays 0 999999)" = tte
 
 # --- Rust binaries (rust-build stage) + direnv + podman socket for waybar-docker
 check command -v wsx

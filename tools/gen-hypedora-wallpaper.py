@@ -10,6 +10,11 @@ Deterministic. Needs numpy and Pillow:
 
     python3 -m venv /tmp/v && /tmp/v/bin/pip install numpy pillow
     /tmp/v/bin/python tools/gen-hypedora-wallpaper.py [output.png]
+
+The screensaver (screensaver/, see AGENTS.md "Screensaver") animates this same scene from its
+layers; after changing the drawing, regenerate those too:
+
+    /tmp/v/bin/python tools/gen-hypedora-wallpaper.py --layers screensaver/assets
 """
 import sys
 from pathlib import Path
@@ -57,14 +62,19 @@ def sky():
 
 
 def stars(img):
+    """Draw the stars; returns them as (x, y, arm length, colour), 0 = a single cell."""
+    out = []
     for _ in range(230):
         x, y = int(rng.integers(0, W)), int(rng.integers(0, 170) * rng.random() ** .5)
         c = rgb(rng.choice(["#2f5bff", "#2f5bff", "#5b6cff", "#b04cff", "#ff8ae0", "#e8ecff"]))
         img[y, x] = c * rng.uniform(.5, 1)
+        out.append((x, y, 0, img[y, x].copy()))
     for x, y, r in [(92, 62, 3), (214, 38, 3), (318, 74, 2), (382, 34, 3), (560, 52, 3),
                     (606, 108, 2), (268, 112, 2), (150, 118, 2), (30, 34, 2), (500, 30, 2)]:
         img[y - r:y + r + 1, x] = img[y, x - r:x + r + 1] = rgb("#9fb4ff")
         img[y - r + 1:y + r, x] = img[y, x - r + 1:x + r] = rgb("#fff6ee")
+        out.append((x, y, r, rgb("#fff6ee")))
+    return out
 
 
 def sun(img):
@@ -299,6 +309,10 @@ def cabin(img, x, base):
         img[base - 17:base - 7, wx:wx + 8] = rgb("#ffd45e")
         img[base - 17:base - 14, wx:wx + 8] = rgb("#fff0a8")
         img[base - 17:base - 7, wx + 4] = img[base - 12, wx:wx + 8] = rgb("#7a4a10")
+
+
+def smoke(img, x, base):
+    """From the cabin's chimney. The screensaver moves it: screensaver/src/scene.rs has the same puffs."""
     for i, (dx, w) in enumerate([(8, 4), (9, 5), (11, 5), (10, 6), (13, 7), (16, 6), (18, 8)]):
         y = base - 49 - i * 4
         a = .42 - i * .05
@@ -343,10 +357,8 @@ def right_bank(img):
             img[top[x], x] = rgb("#0f3a9c")
 
 
-def main():
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "system/usr/share/fedora-hypr/themes/tokyo-night/backgrounds/6-hypedora.png"
-    img = sky()
-    stars(img)
+def scenery(img):
+    """Everything above the waterline that stands in front of the stars."""
     sun(img)
     for c in [(196, 128, 120, 8, 1), (262, 152, 70, 4, 2), (560, 130, 100, 6, 3), (372, 176, 80, 4, 4),
               (500, 172, 90, 3, 6), (130, 88, 56, 3, 7)]:
@@ -357,11 +369,54 @@ def main():
               "#1247b8", "#0a1f66", "#1f6bea", 31)
     far_shore(img)
     text(img)
-    water(img)
+
+
+def foreground(img, still=True):
+    """The banks, in front of the water; without the smoke if it is to be animated."""
     cliff(img)
     cabin(img, 62, 191)
+    if still:
+        smoke(img, 62, 191)
     acacia(img, 26, 192)
     right_bank(img)
+
+
+def cutout(draw):
+    """What draw() paints, as an RGBA layer: its alpha shows in how black and white come through."""
+    state = rng.bit_generator.state
+    black, white = np.zeros((H, W, 3)), np.full((H, W, 3), 255.)
+    draw(black)
+    rng.bit_generator.state = state                                  # the same pines both times
+    draw(white)
+    alpha = 1 - (white - black).mean(-1, keepdims=True) / 255
+    return np.concatenate([black / np.maximum(alpha, 1e-6), alpha * 255], -1)
+
+
+def save(a, path):
+    Image.fromarray(np.clip(np.round(a), 0, 255).astype(np.uint8)).save(path, optimize=True)
+
+
+def layers(out):
+    """The screensaver's assets, one pixel per cell: sky, stars, scenery and foreground."""
+    out.mkdir(parents=True, exist_ok=True)
+    img = sky()
+    save(img[:HZ], out / "sky.png")
+    with open(out / "stars.txt", "w") as f:
+        for x, y, r, c in stars(img):
+            print(x, y, r, *(int(v) for v in c), file=f)
+    save(cutout(scenery)[:HZ], out / "scenery.png")
+    save(cutout(lambda img: foreground(img, still=False)), out / "foreground.png")
+
+
+def main():
+    if sys.argv[1:2] == ["--layers"]:
+        return layers(Path(sys.argv[2]))
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "system/usr/share/fedora-hypr/themes/tokyo-night/backgrounds/6-hypedora.png"
+    img = sky()
+    stars(img)
+    scenery(img)
+    water(img)
+    foreground(img)
     a = np.clip(img, 0, 255).astype(np.uint8)
     Image.fromarray(a).resize((W * SCALE, H * SCALE), Image.Resampling.NEAREST).save(out, optimize=True)
     print(f"{out}: {W * SCALE}x{H * SCALE}")
