@@ -309,6 +309,10 @@ def cabin(img, x, base):
         img[base - 17:base - 7, wx:wx + 8] = rgb("#ffd45e")
         img[base - 17:base - 14, wx:wx + 8] = rgb("#fff0a8")
         img[base - 17:base - 7, wx + 4] = img[base - 12, wx:wx + 8] = rgb("#7a4a10")
+
+
+def smoke(img, x, base):
+    """From the cabin's chimney. The screensaver moves it: screensaver/src/scene.rs has the same puffs."""
     for i, (dx, w) in enumerate([(8, 4), (9, 5), (11, 5), (10, 6), (13, 7), (16, 6), (18, 8)]):
         y = base - 49 - i * 4
         a = .42 - i * .05
@@ -367,10 +371,12 @@ def scenery(img):
     text(img)
 
 
-def foreground(img):
-    """The banks, in front of the water."""
+def foreground(img, still=True):
+    """The banks, in front of the water; without the smoke if it is to be animated."""
     cliff(img)
     cabin(img, 62, 191)
+    if still:
+        smoke(img, 62, 191)
     acacia(img, 26, 192)
     right_bank(img)
 
@@ -399,7 +405,7 @@ def layers(out):
         for x, y, r, c in stars(img):
             print(x, y, r, *(int(v) for v in c), file=f)
     save(cutout(scenery)[:HZ], out / "scenery.png")
-    save(cutout(foreground), out / "foreground.png")
+    save(cutout(lambda img: foreground(img, still=False)), out / "foreground.png")
 
 
 def main():

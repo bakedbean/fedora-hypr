@@ -1,6 +1,6 @@
 //! The animated scene, on the wallpaper's own 640x400 grid (tools/gen-hypedora-wallpaper.py).
 //!
-//! Back to front: sky, stars and meteors, scenery (sun glow to wordmark), water, banks. The water
+//! Back to front: sky, stars and meteors, scenery (sun glow to wordmark), water, smoke, banks. The water
 //! mirrors the rows above it as they are in this frame, so meteors are reflected too.
 
 use crate::rng::Rng;
@@ -47,6 +47,24 @@ struct Meteor {
 const FLARE: f32 = 0.35;
 /// Seconds a star takes to fade back in.
 const FADE: f32 = 1.5;
+
+/// The chimney's smoke, as in the generator's smoke(): left edge and width of each puff on its way up.
+const PUFFS: [(f32, f32); 9] = [
+    (70.0, 4.0),
+    (71.0, 5.0),
+    (73.0, 5.0),
+    (72.0, 6.0),
+    (75.0, 7.0),
+    (78.0, 6.0),
+    (80.0, 8.0),
+    (83.0, 8.0),
+    (85.0, 9.0),
+];
+/// Top row of the lowest puff; each next one is 4 higher.
+const CHIMNEY: f32 = 142.0;
+const SMOKE: Rgb = [185.0, 168.0, 255.0];
+/// Puffs per second.
+const PUFFING: f32 = 0.8;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Kind {
@@ -216,6 +234,27 @@ impl Meteor {
     }
 }
 
+/// Puffs rise from the chimney, drift with the wind, widen and thin out.
+fn smoke(canvas: &mut [Rgb], t: f32) {
+    let top = (PUFFS.len() - 1) as f32;
+    for i in 0..PUFFS.len() {
+        let up = (i as f32 + t * PUFFING) % PUFFS.len() as f32;
+        let (from, part) = (up as usize, up.fract());
+        let ((x0, w0), (x1, w1)) = (PUFFS[from], PUFFS[(from + 1).min(PUFFS.len() - 1)]);
+        // the higher, the more the wind has of it
+        let sway = (t * 0.8 - up * 0.7).sin() * up * 0.35;
+        let x = (x0 + (x1 - x0) * part + sway).round() as i32;
+        let width = (w0 + (w1 - w0) * part).round() as i32;
+        let y = (CHIMNEY - up * 4.0).round() as i32;
+        let dense = (0.42 * (1.0 - up / top)).max(0.0) * (up / 0.4).min(1.0);
+        for dy in 0..3 {
+            for dx in 0..width {
+                plot(canvas, x + dx, y + dy, SMOKE, dense);
+            }
+        }
+    }
+}
+
 impl Dash {
     fn new(kind: Kind, t: f32, rng: &mut Rng) -> Self {
         let mut d = Dash {
@@ -340,6 +379,8 @@ impl Scene {
         }
         self.frame = self.frame.wrapping_add(1);
         self.canvas[W * HORIZON..].copy_from_slice(&self.water);
+        // after the water (the cabin is not mirrored either), behind the acacia
+        smoke(&mut self.canvas, t);
         self.foreground.over(&mut self.canvas);
         for (o, c) in self.out.iter_mut().zip(&self.canvas) {
             *o = c.map(|v| v.clamp(0.0, 255.0) as u8);
@@ -457,6 +498,21 @@ mod tests {
         assert_eq!(changed(&a, &b, 200..HORIZON), 0);
         // rows 266..332 hold its reflection
         assert!(changed(&a, &b, HORIZON..332) > 5000);
+    }
+
+    #[test]
+    fn smoke_rises_from_the_chimney_and_the_cabin_stands_still() {
+        let mut s = Scene::new(1);
+        let a = s.render(0.0).to_vec();
+        let b = s.render(0.6).to_vec();
+        let differs = |x: usize, y: usize| a[y * W + x] != b[y * W + x];
+        let within = |xs: std::ops::Range<usize>, ys: std::ops::Range<usize>| {
+            ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+                .filter(|&(x, y)| differs(x, y))
+                .count()
+        };
+        assert!(within(64..100, 112..146) > 30);
+        assert_eq!(within(62..98, 146..191), 0);
     }
 
     #[test]

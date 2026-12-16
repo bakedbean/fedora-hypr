@@ -414,11 +414,11 @@ slide animation), loaded with the rest of `apps/` by `apps.lua`.
 
 One round in `SCENE_ODDS` (6, in `fh-screensaver`) plays the **wallpaper scene** instead of `tte`:
 `fedora-hypr-screensaver` (the `screensaver/` crate, 45 s) draws 6-hypedora.png's 640x400 grid with its
-reflection shimmering and its stars taking off as meteors. It runs in the same Alacritty window, so input,
+reflection shimmering, its stars taking off as meteors and smoke rising from the cabin. It runs in the same Alacritty window, so input,
 focus loss, locking and multi-monitor need nothing of their own.
-- `scene.rs` composes sky, stars/meteors, scenery, water and banks; the water is recomputed from the rows
+- `scene.rs` composes sky, stars/meteors, scenery, water, chimney smoke and banks; the water is recomputed from the rows
   above it (the generator's `water()`, with time), so meteors are mirrored. `assets/` are the generator's
-  layers: after changing the drawing in `tools/gen-hypedora-wallpaper.py`, run it again **with `--layers
+  layers (the smoke is left out of them and drawn by `smoke()` in both): after changing the drawing in `tools/gen-hypedora-wallpaper.py`, run it again **with `--layers
   screensaver/assets`** too, or wallpaper and screensaver drift apart.
 - `term.rs` sends half blocks, changed cells only. That needs cells of 1x2 scene pixels (3x6 screen pixels at
   1920x1200), which no font size gives: `main.rs` sets `font.size=1` and corrects `font.offset` for this one
