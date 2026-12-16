@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate docs/hypedora-landscape.png, a pixel-art HYPEDORA desktop background.
+"""Generate the pixel-art HYPEDORA desktop background shipped with the tokyo-night theme.
 
 The scene comes from docs/hypedora-logo.png (cliff cabin, acacia, striped sun, pines,
 lake); the wordmark is the shipped logo.txt, standing in the lake with its reflection.
@@ -344,7 +344,7 @@ def right_bank(img):
 
 
 def main():
-    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "docs/hypedora-landscape.png"
+    out = Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "system/usr/share/fedora-hypr/themes/tokyo-night/backgrounds/6-hypedora.png"
     img = sky()
     stars(img)
     sun(img)

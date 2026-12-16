@@ -73,7 +73,7 @@ tools/bump-tether.sh       re-pins tether to the newest release that installs on
 tools/bump-wsx.sh          re-pins wsx to workspacex's newest release (weekly CI; `make bump-wsx`)
 tools/gen-plymouth-logo.py regenerates the HYPEDORA logo.png from the upstream wordmark (see "Boot splash")
 tools/gen-screensaver-logo.py  regenerates logo.txt (half-block ASCII) reusing gen-plymouth-logo.py's glyph code (see "Screensaver")
-tools/gen-hypedora-wallpaper.py  draws docs/hypedora-landscape.png, the HYPEDORA pixel-art desktop background (not shipped in the image)
+tools/gen-hypedora-wallpaper.py  regenerates themes/tokyo-night/backgrounds/6-hypedora.png (pixel-art landscape + wordmark)
 vm.sh / make vm            QEMU smoke test (see Debugging)
 .github/workflows/build.yml  test-migrate + test-tools (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases, tether + wsx and commits)
 ```

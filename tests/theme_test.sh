@@ -17,6 +17,14 @@ test "$(fh-theme-current)" = tokyo-night
 fh-theme-list | grep -qx tokyo-night
 fh-theme-list | grep -qx rose-pine
 
+# the HYPEDORA wallpaper ships with the default theme, decodes, and can be cycled to
+test "$(magick identify -format '%m %w %h' "$cur/theme/backgrounds/6-hypedora.png")" = "PNG 5120 3200"
+for _ in "$cur"/theme/backgrounds/*; do
+  [[ $(readlink "$cur/background") == */6-hypedora.png ]] && break
+  fh-theme-bg-next
+done
+[[ $(readlink "$cur/background") == */6-hypedora.png ]]
+
 # switching themes swaps atomically and cycles backgrounds within a theme
 fh-theme-set gruvbox
 test "$(fh-theme-current)" = gruvbox
