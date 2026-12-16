@@ -21,7 +21,7 @@ were overridden during implementation — the code and this file win where they 
 ## Layout (what lives where and why)
 
 ```
-Containerfile              stage rust-build (wsx, waybar-docker, fedora-hypr-overview) → FROM ghcr.io/ublue-os/base-main:44@sha256:…; COPY build/ /ctx → packages → COPY --from=rust-build → COPY plymouth → initramfs → COPY system/ → services → lint
+Containerfile              stage rust-build (wsx, waybar-docker, fedora-hypr-overview, fedora-hypr-screensaver) → FROM ghcr.io/ublue-os/base-main:44@sha256:…; COPY build/ /ctx → packages → COPY --from=rust-build → COPY plymouth → initramfs → COPY system/ → services → lint
                            both FROMs are digest-pinned (see "Updates"); tools/bump-base.sh / `make bump-base` re-pins
 build/10-packages.sh       dnf install from build/packages/{fedora,copr}.txt; COPRs from build/repos/*.repo
 build/12-tether.sh         dnf install of the pinned tether RPM from the tether-fetch stage (own layer)
@@ -31,6 +31,7 @@ system/                    copied verbatim onto / in the image
   usr/bin/fh-*             ~100 helper scripts (menu, theme, capture, toggles, launchers, first-boot, update-check, screensaver)
   usr/bin/{wsx,waybar-docker}  Rust binaries from the rust-build stage (author's Waybar modules)
   usr/bin/fedora-hypr-overview  the window overview, built from overview/ (see "Window overview")
+  usr/bin/fedora-hypr-screensaver  the screensaver's wallpaper scene, built from screensaver/ (see "Screensaver")
   etc/environment.d/50-fedora-hypr.conf  FH_PATH only (environment.d cannot expand $HOME/${XDG_RUNTIME_DIR})
   usr/share/uwsm/env       session env sourced by uwsm's sh preloader: ~/.local/bin on PATH, DOCKER_HOST (podman socket)
   usr/share/fedora-hypr/
@@ -57,6 +58,7 @@ system/                    copied verbatim onto / in the image
   usr/lib/bootc/kargs.d/10-fedora-hypr.toml   kernel args "quiet splash" (bootc applies at install, reconciles on upgrade)
   usr/share/glib-2.0/schemas/10-fedora-hypr.gschema.override   system-wide GSettings defaults (Nautilus/GTK show hidden files); compiled in 20-services.sh
 overview/                  Rust crate: the live window overview (fedora-hypr-overview); unit tests run in the build
+screensaver/               Rust crate: the wallpaper as an animated terminal scene; assets/ come from gen-hypedora-wallpaper.py --layers
 tools/overview-proto/      the throwaway capture prototype it grew from (not built; docs/overview-capture-prototype.md)
 tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, workspace_bg_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
@@ -73,7 +75,8 @@ tools/bump-tether.sh       re-pins tether to the newest release that installs on
 tools/bump-wsx.sh          re-pins wsx to workspacex's newest release (weekly CI; `make bump-wsx`)
 tools/gen-plymouth-logo.py regenerates the HYPEDORA logo.png from the upstream wordmark (see "Boot splash")
 tools/gen-screensaver-logo.py  regenerates logo.txt (half-block ASCII) reusing gen-plymouth-logo.py's glyph code (see "Screensaver")
-tools/gen-hypedora-wallpaper.py  regenerates themes/tokyo-night/backgrounds/6-hypedora.png (pixel-art landscape + wordmark)
+tools/gen-hypedora-wallpaper.py  regenerates themes/tokyo-night/backgrounds/6-hypedora.png (pixel-art landscape + wordmark);
+                           --layers screensaver/assets writes the same scene as layers for the screensaver
 vm.sh / make vm            QEMU smoke test (see Debugging)
 .github/workflows/build.yml  test-migrate + test-tools (host) → buildx build (BuildKit, registry layer cache) → push :ci-staging → check → retag :44 and :44-YYYYMMDD, on push to main + weekly (weekly also re-pins bases, tether + wsx and commits)
 ```
@@ -408,6 +411,27 @@ hypridle's skel config starts the screensaver at the upstream 150s timeout befor
 (screensaver activity resets hypridle's own idle timer, hence "half + 2s margin" rather than
 150+300). The window rule lives in its own `default/hypr/apps/screensaver.lua` (fullscreen, float,
 slide animation), loaded with the rest of `apps/` by `apps.lua`.
+
+One round in `SCENE_ODDS` (6, in `fh-screensaver`) plays the **wallpaper scene** instead of `tte`:
+`fedora-hypr-screensaver` (the `screensaver/` crate, 45 s) draws 6-hypedora.png's 640x400 grid with its
+reflection shimmering and its stars taking off as meteors. It runs in the same Alacritty window, so input,
+focus loss, locking and multi-monitor need nothing of their own.
+- `scene.rs` composes sky, stars/meteors, scenery, water and banks; the water is recomputed from the rows
+  above it (the generator's `water()`, with time), so meteors are mirrored. `assets/` are the generator's
+  layers: after changing the drawing in `tools/gen-hypedora-wallpaper.py`, run it again **with `--layers
+  screensaver/assets`** too, or wallpaper and screensaver drift apart.
+- `term.rs` sends half blocks, changed cells only. That needs cells of 1x2 scene pixels (3x6 screen pixels at
+  1920x1200), which no font size gives: `main.rs` sets `font.size=1` and corrects `font.offset` for this one
+  window with `alacritty msg config -w`, reading the result from the tty's pixel size, and `--reset`s it
+  afterwards for the next `tte`. It must wait for the size to settle first: the window starts out
+  non-fullscreen, and a resize mistaken for the font change sends the correction astray.
+- Alacritty redraws all 128,000 cells per frame however few changed, so the CPU cost follows the frame rate, not
+  the water: ~65 % of a core plus ~23 % for the renderer at 24 fps on the Framework 12 (`tte`'s matrix effect
+  took ~80 % in all). Slowing only the water saved nothing.
+- Where it can't run (no Alacritty, cells not sizeable) it exits 2 and `fh-screensaver` plays a `tte` effect.
+`--dump FILE.ppm --at S --seed N` writes one frame. To watch it for real in a nested session, give that a
+1920x1200 output (`hyprctl output create headless`) and capture just it (`grim -o`): plain `grim` hangs if the
+nested window isn't visible.
 
 `system/usr/share/fedora-hypr/logo.txt` is the HYPEDORA wordmark `tte` animates — half-block ASCII
 (`█`/`▀`/`▄`/` `, two pixel-grid rows per text line), generated by `tools/gen-screensaver-logo.py`,

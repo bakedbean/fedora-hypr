@@ -165,7 +165,9 @@ login uses the old `hyprland.conf` again.
 - Screensaver: an Alacritty-based terminal screensaver (animated by `tte` from
   `terminaltexteffects`) starts after 2.5 minutes idle and shows the HYPEDORA wordmark
   (`~/.config/fedora-hypr/branding/screensaver.txt`, seeded from `logo.txt`) with a random text
-  effect; the system locks 2 minutes after that. Toggle it off with Trigger → Toggle → Screensaver
+  effect, or now and then the HYPEDORA wallpaper itself, its reflection shimmering in the lake and
+  its stars shooting across the sky (run `fedora-hypr-screensaver` in an Alacritty window to see just
+  that); the system locks 2 minutes after that. Toggle it off with Trigger → Toggle → Screensaver
   in `fh-menu` (or `fh-toggle-screensaver`); edit or restore its wordmark with Style → Screensaver
   (or `fh-branding-screensaver text|reset`).
 

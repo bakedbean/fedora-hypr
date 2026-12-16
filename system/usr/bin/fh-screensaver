@@ -27,12 +27,25 @@ hyprctl eval 'hl.config({ cursor = { invisible = true } })' &>/dev/null ||
 
 tty=$(tty 2>/dev/null)
 
-while true; do
-  tte -i ~/.config/fedora-hypr/branding/screensaver.txt \
+# One random effect: usually one of TTE's on the wordmark, one time in $SCENE_ODDS the wallpaper
+# scene. The scene counts for more than one of TTE's ~40 effects: at equal odds it would hardly
+# ever come up before the lock screen does.
+SCENE_ODDS=6
+play_scene() {
+  ((RANDOM % SCENE_ODDS == 0)) && exec fedora-hypr-screensaver
+}
+play_tte() {
+  exec tte -i ~/.config/fedora-hypr/branding/screensaver.txt \
     --frame-rate 120 --canvas-width 0 --canvas-height 0 --reuse-canvas --anchor-canvas c --anchor-text c\
-    --random-effect --no-eol --no-restore-cursor &
+    --random-effect --no-eol --no-restore-cursor
+}
 
-  while pgrep -t "${tty#/dev/}" -x tte >/dev/null; do
+while true; do
+  # the scene exits non-zero, at once, where it cannot run
+  { (play_scene) 2>/dev/null || play_tte; } &
+  effect=$!
+
+  while kill -0 "$effect" 2>/dev/null; do
     if read -rsn1 -t 1 || ! screensaver_in_focus; then
       exit_screensaver
     fi
