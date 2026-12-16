@@ -8,8 +8,9 @@ mod rng;
 mod scene;
 mod term;
 
+use rustix::termios::{tcgetattr, tcsetattr, LocalModes, OptionalActions, SpecialCodeIndex, Termios};
 use scene::Scene;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::process::{Command, ExitCode, Stdio};
 use std::time::{Duration, Instant};
 use term::Screen;
@@ -17,6 +18,9 @@ use term::Screen;
 const USAGE: &str = "\
 Usage: fedora-hypr-screensaver [--duration SECONDS]   play in this Alacritty window (default 45)
        fedora-hypr-screensaver --dump FILE.ppm [--at SECONDS] [--seed N]   write one frame
+
+Any key ends it. Afterwards the window is back to its configured font; that also drops other settings
+made for it with `alacritty msg config`.
 
 Exit status: 0 when it has played, 2 when it cannot run here (not Alacritty, or its cells
 could not be sized).";
@@ -152,14 +156,47 @@ fn fit() -> io::Result<Size> {
     Err(io::Error::other("could not size the cells"))
 }
 
+/// The keyboard, when there is one: run by hand, any key ends the scene. That includes Ctrl-C, which
+/// would otherwise kill it with the window still at its tiny font. Under fh-screensaver, which reads
+/// the keys itself, stdin is /dev/null.
+struct Keys(Option<Termios>);
+
+impl Keys {
+    fn listen() -> Self {
+        let before = tcgetattr(io::stdin()).ok();
+        if let Some(before) = &before {
+            let mut raw = before.clone();
+            raw.local_modes -= LocalModes::ICANON | LocalModes::ECHO | LocalModes::ISIG;
+            // reads return at once, with or without a key
+            raw.special_codes[SpecialCodeIndex::VMIN] = 0;
+            raw.special_codes[SpecialCodeIndex::VTIME] = 0;
+            let _ = tcsetattr(io::stdin(), OptionalActions::Flush, &raw);
+        }
+        Keys(before)
+    }
+
+    fn pressed(&self) -> bool {
+        self.0.is_some() && io::stdin().read(&mut [0; 64]).is_ok_and(|n| n > 0)
+    }
+}
+
+impl Drop for Keys {
+    fn drop(&mut self) {
+        if let Some(before) = &self.0 {
+            let _ = tcsetattr(io::stdin(), OptionalActions::Flush, before);
+        }
+    }
+}
+
 fn play(duration: f32, seed: u64) -> io::Result<()> {
     let before = size()?;
+    let keys = Keys::listen();
     let mut tty = io::stdout().lock();
     tty.write_all(b"\x1b[?25l\x1b[0m\x1b[2J")?;
     tty.flush()?;
-    let result = animate(&mut tty, duration, seed);
-    // give the next effect the window as it was: default font, clean screen
-    let _ = tty.write_all(b"\x1b[0m\x1b[2J\x1b[H");
+    let result = animate(&mut tty, &keys, duration, seed);
+    // give the next effect the window as it was: default font, clean screen, a cursor
+    let _ = tty.write_all(b"\x1b[0m\x1b[2J\x1b[H\x1b[?25h");
     let _ = tty.flush();
     let last = size()?;
     if alacritty(&["--reset"]).is_ok() && (last.2, last.3) != (before.2, before.3) {
@@ -168,7 +205,7 @@ fn play(duration: f32, seed: u64) -> io::Result<()> {
     result
 }
 
-fn animate(tty: &mut impl Write, duration: f32, seed: u64) -> io::Result<()> {
+fn animate(tty: &mut impl Write, keys: &Keys, duration: f32, seed: u64) -> io::Result<()> {
     let mut fitted = fit()?;
     let mut screen = Screen::new(fitted.0, fitted.1);
     let mut scene = Scene::new(seed);
@@ -177,7 +214,7 @@ fn animate(tty: &mut impl Write, duration: f32, seed: u64) -> io::Result<()> {
     let mut next = start;
     loop {
         let t = start.elapsed().as_secs_f32();
-        if t >= duration {
+        if t >= duration || keys.pressed() {
             return Ok(());
         }
         if size()? != fitted {

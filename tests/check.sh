@@ -278,6 +278,8 @@ scene_moves() {
 }
 check scene_moves
 check bash -c 'fedora-hypr-screensaver </dev/null >/dev/null 2>&1; test $? -eq 2'
+# in a fake Alacritty: sizes the cells, ends on a key, and leaves the terminal as it was
+check python3 /tests/screensaver_pty_test.py
 # fh-screensaver's rotation, with stubs: the scene gets its turn, tte its own, and tte steps in when
 # the scene cannot run
 screensaver_plays() {  # screensaver_plays <scene exit status> <SCENE_ODDS>; prints what was played

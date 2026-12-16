@@ -63,6 +63,7 @@ tools/overview-proto/      the throwaway capture prototype it grew from (not bui
 tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, workspace_bg_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
                            migrates tests/fixtures/legacy-hypr (an old .conf account) end to end
+tests/screensaver_pty_test.py  the screensaver scene in a fake Alacritty: cell sizing, key exit, cleanup (check.sh)
 tests/hypr_binds.lua       evaluates hyprland.lua against a recording `hl` stub; binds_test.sh reads its output
 tests/fixtures/update-stubs/  stub sudo/skopeo for fh-update-available's behavioural checks in check.sh
 tests/hypr_autostart.lua   same stub idea for hl.exec_cmd: prints each command as load- or hyprland.start-time (check.sh)
@@ -428,6 +429,9 @@ focus loss, locking and multi-monitor need nothing of their own.
 - Alacritty redraws all 128,000 cells per frame however few changed, so the CPU cost follows the frame rate, not
   the water: ~65 % of a core plus ~23 % for the renderer at 24 fps on the Framework 12 (`tte`'s matrix effect
   took ~80 % in all). Slowing only the water saved nothing.
+- Run by hand it reads the keyboard itself, Ctrl-C included (a signal would skip the cleanup and leave the
+  window at 1 pt); in the rotation stdin is /dev/null and `fh-screensaver` ends it by closing the window.
+  `tests/screensaver_pty_test.py` runs it in a pty whose stub `alacritty` resizes the cells.
 - Where it can't run (no Alacritty, cells not sizeable) it exits 2 and `fh-screensaver` plays a `tte` effect.
 `--dump FILE.ppm --at S --seed N` writes one frame. To watch it for real in a nested session, give that a
 1920x1200 output (`hyprctl output create headless`) and capture just it (`grim -o`): plain `grim` hangs if the
