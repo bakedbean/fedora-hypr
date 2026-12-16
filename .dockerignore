@@ -1,5 +1,6 @@
-# podman and BuildKit both read this. overview/ is COPYed into the rust-build stage: never its build output
+# podman and BuildKit both read this. overview/ and screensaver/ are COPYed into the rust-build stage: never its build output
 overview/target/
+screensaver/target/
 tools/overview-proto/target/
 vm/
 *.raw

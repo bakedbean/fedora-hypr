@@ -1,0 +1,15 @@
+[package]
+name = "fedora-hypr-screensaver"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "The HYPEDORA wallpaper as an animated terminal screensaver: shimmering reflection, shooting stars"
+license = "MIT"
+
+[dependencies]
+png = "0.18"
+rustix = { version = "1", features = ["termios"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
