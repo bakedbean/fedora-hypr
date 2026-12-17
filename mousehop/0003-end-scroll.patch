@@ -1,0 +1,281 @@
+End a finger scroll when the fingers lift or pause, as a real touchpad does.
+Without it Firefox stops scrolling after a tab switch, until a real touchpad scrolls.
+Upstream: not reported yet. Drop when Mousehop sends axis_stop itself.
+
+diff --git a/input-emulation/src/lib.rs b/input-emulation/src/lib.rs
+index 7832a09..ae9ead4 100644
+--- a/input-emulation/src/lib.rs
++++ b/input-emulation/src/lib.rs
+@@ -258,6 +258,8 @@ impl InputEmulation {
+             event,
+             Event::Pointer(PointerEvent::Axis { momentum: true, .. })
+         ) {
++            // Coasting starts when the fingers lift
++            self.emulation.end_scroll(handle);
+             return Ok(());
+         }
+         let event = match event {
+@@ -446,6 +448,9 @@ trait Emulation: Send {
+     async fn destroy(&mut self, handle: EmulationHandle);
+     async fn terminate(&mut self);
+ 
++    /// The fingers left the trackpad. Backends that can tell apps so should.
++    fn end_scroll(&mut self, _handle: EmulationHandle) {}
++
+     /// Geometry (width, height) of the union of this device's
+     /// active displays in pixels. Used by the protocol-level
+     /// `Bounds` event so a capturing peer can model the guest
+@@ -532,3 +537,47 @@ mod display_tests {
+         );
+     }
+ }
++
++#[cfg(all(test, not(target_os = "macos")))]
++mod scroll_tests {
++    use super::*;
++    use std::sync::{Arc, Mutex};
++
++    struct Recorder(Arc<Mutex<Vec<&'static str>>>);
++
++    #[async_trait]
++    impl Emulation for Recorder {
++        async fn consume(&mut self, _: Event, _: EmulationHandle) -> Result<(), EmulationError> {
++            self.0.lock().unwrap().push("event");
++            Ok(())
++        }
++        async fn create(&mut self, _: EmulationHandle) {}
++        async fn destroy(&mut self, _: EmulationHandle) {}
++        async fn terminate(&mut self) {}
++        fn end_scroll(&mut self, _: EmulationHandle) {
++            self.0.lock().unwrap().push("end");
++        }
++    }
++
++    #[tokio::test]
++    async fn momentum_ends_the_scroll_instead_of_moving() {
++        let log = Arc::new(Mutex::new(vec![]));
++        let mut emulation = InputEmulation {
++            emulation: Box::new(Recorder(log.clone())),
++            handles: HashSet::new(),
++            pressed_keys: HashMap::new(),
++            post_processing: HashMap::new(),
++            clipboard: None,
++        };
++        for momentum in [false, true] {
++            let axis = PointerEvent::Axis {
++                time: 0,
++                axis: 0,
++                value: 5.0,
++                momentum,
++            };
++            emulation.consume(Event::Pointer(axis), 1).await.unwrap();
++        }
++        assert_eq!(*log.lock().unwrap(), ["event", "end"]);
++    }
++}
+diff --git a/input-emulation/src/wlroots.rs b/input-emulation/src/wlroots.rs
+index 5489280..7b7de0b 100644
+--- a/input-emulation/src/wlroots.rs
++++ b/input-emulation/src/wlroots.rs
+@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
+ use std::io;
+ use std::os::fd::{AsFd, OwnedFd};
+ use std::sync::{Arc, Mutex};
+-use std::time::{SystemTime, UNIX_EPOCH};
++use std::time::{Duration, SystemTime, UNIX_EPOCH};
+ use wayland_client::backend::WaylandError;
+ use wayland_client::{Proxy, WEnum};
+ 
+@@ -209,6 +209,7 @@ pub(crate) struct WlrootsEmulation {
+     last_flush_failed: bool,
+     state: State,
+     queue: EventQueue<State>,
++    connection: Connection,
+ }
+ 
+ impl WlrootsEmulation {
+@@ -275,6 +276,7 @@ impl WlrootsEmulation {
+         let input_for_client: HashMap<EmulationHandle, VirtualInput> = HashMap::new();
+ 
+         let mut emulate = WlrootsEmulation {
++            connection: conn.clone(),
+             last_flush_failed: false,
+             state: State {
+                 keymap: None,
+@@ -456,6 +458,8 @@ impl State {
+ 
+         let vinput = VirtualInput {
+             pointer,
++            scroll: Default::default(),
++            scroll_timer: None,
+             keyboard,
+             modifiers: Arc::new(Mutex::new(ModifierState::default())),
+         };
+@@ -465,6 +469,10 @@ impl State {
+ 
+     fn destroy_client(&mut self, handle: EmulationHandle) {
+         if let Some(input) = self.input_for_client.remove(&handle) {
++            if let Some(timer) = input.scroll_timer {
++                timer.abort();
++            }
++            stop_axes(&input.pointer, input.scroll.lock().unwrap().end(None));
+             input.pointer.destroy();
+             input.keyboard.destroy();
+         }
+@@ -509,7 +517,7 @@ impl Emulation for WlrootsEmulation {
+         event: Event,
+         handle: EmulationHandle,
+     ) -> Result<(), EmulationError> {
+-        if let Some(virtual_input) = self.state.input_for_client.get(&handle) {
++        if let Some(virtual_input) = self.state.input_for_client.get_mut(&handle) {
+             if self.last_flush_failed {
+                 match self.queue.flush() {
+                     Err(WaylandError::Io(e)) if e.kind() == io::ErrorKind::WouldBlock => {
+@@ -525,6 +533,9 @@ impl Emulation for WlrootsEmulation {
+                 }
+             }
+             let event_debug = format!("{event:?}");
++            if let Event::Pointer(PointerEvent::Axis { axis, .. }) = event {
++                virtual_input.scrolled(axis, self.connection.clone());
++            }
+             virtual_input
+                 .consume_event(event)
+                 .unwrap_or_else(|_| panic!("failed to convert event: {event_debug}"));
+@@ -557,6 +568,15 @@ impl Emulation for WlrootsEmulation {
+         self.state.warp_pointer.destroy();
+     }
+ 
++    fn end_scroll(&mut self, handle: EmulationHandle) {
++        if let Some(input) = self.state.input_for_client.get(&handle) {
++            stop_axes(&input.pointer, input.scroll.lock().unwrap().end(None));
++            if let Err(e) = self.queue.flush() {
++                log::debug!("scroll end queued: {e}");
++            }
++        }
++    }
++
+     fn display_bounds(&mut self) -> Option<(u32, u32)> {
+         self.dispatch_available();
+         self.state.display_geometry().map(|geometry| geometry.size)
+@@ -593,13 +613,85 @@ impl Emulation for WlrootsEmulation {
+     }
+ }
+ 
++/// Scroll pause after which the fingers are taken to have lifted, when no
++/// momentum follows to say so.
++const SCROLL_END: Duration = Duration::from_millis(150);
++
++/// Finger scrolling that apps haven't been told has ended. Without the end,
++/// Firefox keeps sending a scroll to the tab it started in.
++#[derive(Default)]
++struct Scroll {
++    axes: [bool; 2],
++    moves: u64,
++}
++
++impl Scroll {
++    /// Returns a token that `end` accepts until the next movement.
++    fn moved(&mut self, axis: u8) -> u64 {
++        if let Some(axis) = self.axes.get_mut(usize::from(axis)) {
++            *axis = true;
++        }
++        self.moves += 1;
++        self.moves
++    }
++
++    /// Axes to stop: none if there was movement after `token`, or already ended.
++    fn end(&mut self, token: Option<u64>) -> Vec<u32> {
++        if token.is_some_and(|token| token != self.moves) {
++            return vec![];
++        }
++        let axes = std::mem::take(&mut self.axes);
++        (0..)
++            .zip(axes)
++            .filter(|(_, on)| *on)
++            .map(|(axis, _)| axis)
++            .collect()
++    }
++}
++
++fn now_ms() -> u32 {
++    SystemTime::now()
++        .duration_since(UNIX_EPOCH)
++        .unwrap_or_default()
++        .as_millis() as u32
++}
++
++fn stop_axes(pointer: &Vp, axes: Vec<u32>) {
++    for axis in axes {
++        if let Ok(axis) = Axis::try_from(axis) {
++            pointer.axis_stop(now_ms(), axis);
++            pointer.axis_source(AxisSource::Finger);
++            pointer.frame();
++        }
++    }
++}
++
+ struct VirtualInput {
+     pointer: Vp,
++    scroll: Arc<Mutex<Scroll>>,
++    scroll_timer: Option<tokio::task::JoinHandle<()>>,
+     keyboard: Vk,
+     modifiers: Arc<Mutex<ModifierState>>,
+ }
+ 
+ impl VirtualInput {
++    /// Notes the movement and ends the scroll if no more follows.
++    fn scrolled(&mut self, axis: u8, connection: Connection) {
++        let token = self.scroll.lock().unwrap().moved(axis);
++        let (pointer, scroll) = (self.pointer.clone(), self.scroll.clone());
++        let timer = tokio::spawn(async move {
++            tokio::time::sleep(SCROLL_END).await;
++            let axes = scroll.lock().unwrap().end(Some(token));
++            if !axes.is_empty() {
++                stop_axes(&pointer, axes);
++                let _ = connection.flush();
++            }
++        });
++        if let Some(previous) = self.scroll_timer.replace(timer) {
++            previous.abort();
++        }
++    }
++
+     fn consume_event(&self, event: Event) -> Result<(), ()> {
+         let now: u32 = SystemTime::now()
+             .duration_since(UNIX_EPOCH)
+@@ -923,7 +1015,8 @@ impl ModifierState {
+ #[cfg(test)]
+ mod tests {
+     use super::{
+-        DisplayGeometry, ModifierState, OutputInfo, PendingOutputInfo, XMods, display_geometry,
++        DisplayGeometry, ModifierState, OutputInfo, PendingOutputInfo, Scroll, XMods,
++        display_geometry,
+     };
+     use input_event::{KeyboardEvent, scancode::Linux};
+ 
+@@ -931,6 +1024,25 @@ mod tests {
+         assert!(modifiers.update_by_key_event(key as u32, u8::from(pressed)));
+     }
+ 
++    #[test]
++    fn scroll_ends_once_on_every_axis_it_used() {
++        let mut scroll = Scroll::default();
++        scroll.moved(0);
++        let last = scroll.moved(1);
++        assert_eq!(scroll.end(Some(last)), [0, 1]);
++        assert!(scroll.end(Some(last)).is_empty());
++        assert!(scroll.end(None).is_empty());
++    }
++
++    #[test]
++    fn scroll_continues_when_newer_movement_arrived() {
++        let mut scroll = Scroll::default();
++        let first = scroll.moved(0);
++        let second = scroll.moved(0);
++        assert!(scroll.end(Some(first)).is_empty());
++        assert_eq!(scroll.end(Some(second)), [0]);
++    }
++
+     #[test]
+     fn releasing_one_modifier_side_preserves_the_other_side() {
+         for (left, right, mask) in [

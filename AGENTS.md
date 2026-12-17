@@ -527,6 +527,7 @@ scrolling; `trackpad-bridge` on the Mac sends contacts of three or more fingers 
   which is how the Mac companion knows the laptop is active. Both machines must run the same build.
 - Without `0002-verify-peer.patch` the Mac sends keystrokes to whatever answers at the laptop's address.
   Mousehop has one list of trusted peers, so a laptop authorized for this check could also control the Mac.
+- Without `0003-end-scroll.patch` Firefox stops scrolling after a tab switch: Mousehop never sends `axis_stop`.
 - `mac/install.sh` pins cargo-bundle 0.11.0: 0.12 rejects this Mousehop's bundle settings. Re-check on a bump.
   It never edits a Mousehop config that has anything in it (Mousehop itself creates an empty one).
 - The receiver's touchpad says it is on USB: libinput mutes a "built-in" touchpad while the lid is closed.
