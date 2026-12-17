@@ -6,7 +6,7 @@
   "spacing": 0,
   "height": 26,
   "modules-left": ["custom/menu", "hyprland/workspaces"],
-  "modules-center": ["clock", "custom/weather", "custom/update", "custom/screenrecording-indicator", "custom/idle-indicator", "custom/notification-silencing-indicator"],
+  "modules-center": ["clock", "custom/weather", "custom/update", "custom/screenrecording-indicator", "custom/idle-indicator", "custom/notification-silencing-indicator", "custom/mousehop"],
   "modules-right": [
     "group/tray-expander",
     "bluetooth",
@@ -161,6 +161,12 @@
     "on-click": "fh-toggle-notification-silencing",
     "exec": "/usr/share/fedora-hypr/default/waybar/indicators/notification-silencing.sh",
     "signal": 10,
+    "return-type": "json"
+  },
+  "custom/mousehop": {
+    "exec": "fh-mousehop-status",
+    "interval": 5,
+    "signal": 11,
     "return-type": "json"
   },
   "tray": {

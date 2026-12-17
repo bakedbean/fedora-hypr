@@ -59,6 +59,8 @@ system/                    copied verbatim onto / in the image
   usr/share/glib-2.0/schemas/10-fedora-hypr.gschema.override   system-wide GSettings defaults (Nautilus/GTK show hidden files); compiled in 20-services.sh
 overview/                  Rust crate: the live window overview (fedora-hypr-overview); unit tests run in the build
 screensaver/               Rust crate: the wallpaper as an animated terminal scene; assets/ come from gen-hypedora-wallpaper.py --layers
+mousehop/                  pinned upstream ref + patches + fetch.sh for Mousehop (Mac input sharing); the image and the Mac build from it
+trackpad-bridge/           Rust crate, two binaries: fedora-hypr-trackpad (the laptop's receiver) and trackpad-bridge (macOS only)
 tools/overview-proto/      the throwaway capture prototype it grew from (not built; docs/overview-capture-prototype.md)
 tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, workspace_bg_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
@@ -507,6 +509,24 @@ a 120 s idle timeout (`--idle`), and a watchdog thread that exits if the main lo
 on a live desktop: always `--timeout N`. `-v` logs buffers and per-window capture rates at exit.
 Not handled in v1: windows opened while it is open (they appear next time), title changes, the
 hyprland_toplevel_export fallback protocol (Hyprland 0.57 has the ext ones), key repeat.
+
+## Mac input sharing
+
+Spec: `docs/superpowers/specs/2026-12-17-mac-input-sharing-design.md`. Mousehop carries pointer, keys and
+scrolling; `trackpad-bridge` on the Mac sends contacts of three or more fingers over SSH to
+`fedora-hypr-trackpad`, a uinput touchpad, so Hyprland's own gestures apply.
+
+- `mousehop.service` takes keyboard input from the network, so it is **off by default** (user preset) and each
+  user opts in. The receiver opens no port: it is the forced command of the Mac's own SSH key.
+- Bumping Mousehop: change `mousehop/REF`, re-apply or drop each patch (their headers say when), run the
+  checks, and confirm `mousehop/src/macos_power.rs` still names its assertion "Mousehop: controlling a peer",
+  which is how the Mac companion knows the laptop is active. Both machines must run the same build.
+- Without `0002-verify-peer.patch` the Mac sends keystrokes to whatever answers at the laptop's address.
+  Mousehop has one list of trusted peers, so a laptop authorized for this check could also control the Mac.
+- The receiver's touchpad says it is on USB: libinput mutes a "built-in" touchpad while the lid is closed.
+- Waybar's `custom/mousehop` uses signal 11. `fedora-hypr-trackpad` keeps its PID in
+  `$XDG_RUNTIME_DIR/fedora-hypr-trackpad.active` while the laptop is being controlled.
+- Hyprland needs a moment to open a new touchpad: contacts sent right after it appears are lost.
 
 ## Wallpapers
 
