@@ -1,6 +1,6 @@
 # Sharing a Mac's keyboard and trackpad with fedora-hypr
 
-Date: 2026-12-17. Status: awaiting approval.
+Date: 2026-12-17. Status: approved.
 
 ## Intent
 
@@ -77,7 +77,10 @@ One Rust crate, `trackpad-bridge/`, with a binary for each side and a shared, un
 **Laptop receiver** (`/usr/bin/fedora-hypr-trackpad`)
 - Reads frames on stdin and drives a uinput touchpad. No network listener and no root: the image
   already gives the logged-in user access to `/dev/uinput`.
-- Lifts all fingers and exits when its input ends.
+- Records whether the laptop is being controlled in a file under `$XDG_RUNTIME_DIR` and signals Waybar
+  on each change. The companion sends this state over the same link, because Mousehop doesn't report
+  the end of control to local clients. If the link is down the icon stays but doesn't change colour.
+- Lifts all fingers, clears that state and exits when its input ends.
 
 The companion gets its own SSH key, restricted on the laptop to running only the receiver.
 
@@ -87,11 +90,12 @@ The companion gets its own SSH key, restricted on the laptop to running only the
 - `mousehop.service` user unit, **off by default**; each user opts in with
   `systemctl --user enable --now mousehop`. `ConditionUser=!@system` keeps it out of the greeter.
 - firewalld: allow the `mousehop` service (4252/udp) in the `public` zone. Nothing listens until opt-in.
-- Waybar indicator (the user's request): a `custom/mousehop` module in the default config, shown while
-  the user's `mousehop.service` is running and hidden otherwise, with a tooltip. Backed by a small
-  `fh-mousehop-status` script and coloured by the active theme. Display only, no click action.
+- Waybar indicator (the user's request): a `custom/mousehop` module in the default config, shown the
+  whole time the user's `mousehop.service` is running and hidden otherwise. It changes to the bar's
+  existing `.active` indicator colour while the Mac is controlling the laptop; the tooltip says which.
+  Backed by a small `fh-mousehop-status` script. Display only, no click action.
 - `tests/check.sh`: binaries present, unit valid and not enabled, firewall rule, receiver frame
-  handling, and the indicator's running and stopped output. README: pairing steps. No addresses or
+  handling, and the indicator's stopped, running and controlled output. README: pairing steps. No addresses or
   fingerprints are committed.
 
 The image never edits an existing `~/.config/waybar`, and the user's laptop has a customised one, so
