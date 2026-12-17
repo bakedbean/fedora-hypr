@@ -14,7 +14,10 @@ KVER=$(ls /usr/lib/modules | head -1)
 # initramfs gets the symlink without an "installing '/root'" error, then remove it again
 # (nothing under /var may ship).
 mkdir -p /var/roothome
-dracut --no-hostonly --kver "$KVER" --reproducible --add ostree -f "/usr/lib/modules/$KVER/initramfs.img"
+# NVIDIA's drivers bring ~106 MB of firmware, and an update must fit next to the old one in
+# /boot (510 MB on some installs). They stay in the image and load after the root is mounted.
+dracut --no-hostonly --kver "$KVER" --reproducible --add ostree \
+  --omit-drivers "nouveau nova_core nova_drm" -f "/usr/lib/modules/$KVER/initramfs.img"
 rmdir /var/roothome
 # (grep without -q: with pipefail, an early grep exit would kill lsinitrd with SIGPIPE → 141)
 lsinitrd "/usr/lib/modules/$KVER/initramfs.img" | grep hypedora/logo.png >/dev/null
