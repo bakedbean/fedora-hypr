@@ -1,0 +1,11 @@
+[package]
+name = "trackpad-bridge"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Forwards a Mac's multi-finger trackpad gestures to a virtual touchpad on fedora-hypr"
+license = "MIT"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
