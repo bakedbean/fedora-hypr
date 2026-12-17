@@ -31,6 +31,7 @@ test-migrate:
 test-tools:
 	bash tests/bump_tether_test.sh
 	bash tests/bump_wsx_test.sh
+	bash tests/mac_install_test.sh
 
 # re-pin the Containerfile's FROM digests to what the tags resolve to now (CI does this weekly)
 bump-base:
