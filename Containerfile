@@ -3,7 +3,7 @@
 # an unpinned base would miss the cache on nearly every push. The tag stays for `TAG`.
 
 # --- Stage 1: Rust binaries not packaged in Fedora (wsx, waybar-docker, and this repo's
-# own window overview, overview/, and screensaver scene, screensaver/).
+# own window overview, overview/, and screensaver scene, screensaver/), plus Mousehop.
 # Only the final stage ships; this one is dropped. wsx is pinned to a release of workspacex:
 # WSX_VERSION is its tag (minus the v), WSX_REF the commit that tag pointed at when pinned, and
 # the clone fails if the tag has since moved (checked whenever this layer is rebuilt; the weekly
@@ -40,6 +40,17 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cargo test --release --locked \
     && cargo build --release --locked \
     && install -Dm755 target/release/fedora-hypr-screensaver /out/bin/fedora-hypr-screensaver
+# Mousehop (shares a Mac's keyboard and pointer): pinned and patched by mousehop/, which the Mac
+# installer builds from too. Its tests cover both patches.
+RUN dnf install -y libadwaita-devel libXtst-devel libX11-devel dbus-devel && dnf clean all
+COPY mousehop/ /src/mousehop-pin/
+RUN /src/mousehop-pin/fetch.sh /src/mousehop
+WORKDIR /src/mousehop
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/mousehop/target \
+    cargo test --release --locked -p mousehop-input-emulation -p mousehop \
+    && cargo build --release --locked \
+    && install -Dm755 target/release/mousehop /out/bin/mousehop
 
 # --- Stage 2: ngrok, not packaged for Fedora. Pinned .deb from ngrok's apt repo (the
 # tarball URL is unversioned); a static Go binary, so only /usr/local/bin/ngrok is kept.
@@ -80,6 +91,7 @@ COPY --from=rust-build /out/bin/wsx /usr/bin/wsx
 COPY --from=rust-build /out/bin/waybar-docker /usr/bin/waybar-docker
 COPY --from=rust-build /out/bin/fedora-hypr-overview /usr/bin/fedora-hypr-overview
 COPY --from=rust-build /out/bin/fedora-hypr-screensaver /usr/bin/fedora-hypr-screensaver
+COPY --from=rust-build /out/bin/mousehop /usr/bin/mousehop
 COPY --from=ngrok-fetch /out/bin/ngrok /usr/bin/ngrok
 
 # tether in its own layer so a version bump does not re-run the package layer

@@ -1,0 +1,38 @@
+Enter through the left or top edge one pixel inside the display.
+Upstream: https://github.com/jondkinney/mousehop/issues/95
+Drop when a release fixes that issue.
+
+diff --git a/input-emulation/src/lib.rs b/input-emulation/src/lib.rs
+index ffc16e5..7832a09 100644
+--- a/input-emulation/src/lib.rs
++++ b/input-emulation/src/lib.rs
+@@ -57,7 +57,14 @@ fn edge_warp_projection(
+     cross_fraction: f64,
+ ) -> Option<((i32, i32), (i32, i32))> {
+     let bounds = layout.bounds()?;
+-    let global = layout.project_fraction(edge, cross_fraction)?;
++    let contour = layout.project_fraction(edge, cross_fraction)?;
++    // Land min-edge entries one pixel inside: the return barrier sits on the
++    // contour itself and would hand the cursor straight back.
++    let global = match edge {
++        DisplayEdge::Left => (contour.0.saturating_add(1), contour.1),
++        DisplayEdge::Top => (contour.0, contour.1.saturating_add(1)),
++        DisplayEdge::Right | DisplayEdge::Bottom => contour,
++    };
+     let origin = bounds.origin();
+     let relative = (
+         i32::try_from(i64::from(global.0) - i64::from(origin.0)).ok()?,
+@@ -517,11 +524,11 @@ mod display_tests {
+         let mac = DisplayLayout::new([(0, 0, 3072, 1728), (-1728, 0, 1728, 1117)]);
+         assert_eq!(
+             edge_warp_projection(&mac, DisplayEdge::Left, 500.5 / 1728.0),
+-            Some(((-1728, 500), (0, 500))),
++            Some(((-1727, 500), (1, 500))),
+         );
+         assert_eq!(
+             edge_warp_projection(&mac, DisplayEdge::Left, 1500.5 / 1728.0),
+-            Some(((0, 1500), (1728, 1500))),
++            Some(((1, 1500), (1729, 1500))),
+         );
+     }
+ }

@@ -1,0 +1,15 @@
+[Unit]
+Description=Mousehop (keyboard and pointer shared by another computer)
+After=graphical-session.target
+BindsTo=graphical-session.target
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/bin/mousehop daemon
+# Refresh Waybar's custom/mousehop at once instead of at its next poll
+ExecStartPost=-/usr/bin/pkill -RTMIN+11 -x waybar
+ExecStopPost=-/usr/bin/pkill -RTMIN+11 -x waybar
+Restart=on-failure
+
+[Install]
+WantedBy=graphical-session.target

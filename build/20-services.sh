@@ -24,6 +24,8 @@ systemctl enable tether-btclass@hci0.service
 systemctl --global disable grub-boot-success.timer
 # The iPhone app connects to tetherd's mTLS listener on 5134/tcp (mdns is already open).
 firewall-offline-cmd --zone=public --add-service=tether
+# Mousehop's DTLS port. Nothing listens until a user enables mousehop.service.
+firewall-offline-cmd --zone=public --add-service=mousehop
 systemctl enable fprintd.service 2>/dev/null || true   # socket/dbus activated on Fedora; harmless
 # base-main enables sshd; a desktop image should not listen by default.
 systemctl disable sshd.service
