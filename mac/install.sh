@@ -128,9 +128,11 @@ run tccutil reset Accessibility com.mousehop.Mousehop || true
 run tccutil reset Accessibility com.fedora-hypr.trackpad-bridge || true
 
 say "Pairing"
+# Mousehop only notices the pointer leaving a locked laptop if told to count pushes at the edge
 mac_config() {
   cat <<TOML
 port = 4252
+release_threshold_px = 100
 
 [authorized_fingerprints]
 "$1" = "laptop"

@@ -101,6 +101,8 @@ check test "$rc" = 0
 check toml "$s/mac/$macconf" "c['authorized_fingerprints'] == {'$laptop_fp': 'laptop'}"
 check toml "$s/mac/$macconf" "c['clients'][0]['hostname'] == 'laptop.local' and c['clients'][0]['position'] == 'right'"
 check toml "$s/laptop/$macconf" "c['authorized_fingerprints'] == {'$mac_fp': 'mac'}"
+# the way back to the Mac while the laptop is locked
+check toml "$s/mac/$macconf" "c['release_threshold_px'] == 100"
 check grep -q 'laptop systemctl --user restart mousehop' "$s/log"
 check grep -q '^restrict,command="/usr/bin/fedora-hypr-trackpad" ssh-ed25519 ' "$s/laptop/.ssh/authorized_keys"
 check test -d "$s/apps/Mousehop.app" -a -d "$s/apps/Trackpad Bridge.app"
