@@ -505,6 +505,11 @@ check grep -q "^# Adapted from third-party MIT-licensed code; see LICENSE-THIRD-
 check bash -c 'KVER=$(ls /usr/lib/modules | head -1); lsinitrd "/usr/lib/modules/$KVER/initramfs.img" | grep -q hypedora/logo.png'
 check bash -c 'KVER=$(ls /usr/lib/modules | head -1); lsinitrd "/usr/lib/modules/$KVER/initramfs.img" | grep -q lib64/plymouth/script.so'
 check bash -c 'KVER=$(ls /usr/lib/modules | head -1); lsinitrd "/usr/lib/modules/$KVER/initramfs.img" | sed -n "/^dracut modules:/,/^====/p" | grep -qx ostree'
+# An update needs the old and the new kernel + initramfs in /boot at once, and an installed /boot can be 510 MB
+check bash -c 'cd /usr/lib/modules/*/ && (( $(cat vmlinuz initramfs.img | wc -c) < 200000000 ))'
+check bash -c 'l=$(lsinitrd /usr/lib/modules/*/initramfs.img) && ! grep -qE "firmware/nvidia|/nouveau\.ko|/nova[-_]" <<<"$l"'
+check bash -c 'l=$(lsinitrd /usr/lib/modules/*/initramfs.img) && grep -q firmware/amdgpu <<<"$l" && grep -q /amdgpu.ko <<<"$l"'
+check bash -c 'ls /usr/lib/modules/*/kernel/drivers/gpu/drm/nouveau/nouveau.ko*'   # still loadable after boot
 check test ! -e /var/roothome   # dracut helper dir removed again (lint: nothing under /var)
 check test ! -e /ctx            # build/ COPY removed again after 20-services.sh
 # kernel args: bootc applies kargs.d at install and reconciles the diff on upgrade

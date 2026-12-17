@@ -387,7 +387,10 @@ base-main ships a prebuilt `/usr/lib/modules/$KVER/initramfs.img`, and Plymouth 
 initramfs, so it is regenerated with `dracut --no-hostonly --reproducible --add ostree` (dracut's `plymouth`
 module copies the default theme + plugin; `/var/roothome` is created for the `/root` symlink and removed
 again; ~1 min of build time, in its own layer right after a COPY of just the Plymouth files so other
-`system/` edits don't repeat it). `system/usr/lib/bootc/kargs.d/10-fedora-hypr.toml` adds `quiet splash`
+`system/` edits don't repeat it). It leaves out the NVIDIA drivers (`--omit-drivers`), whose firmware is ~106 MB:
+`/boot` must hold the old and the new kernel + initramfs during an update, and when it can't,
+`ostree-finalize-staged` fails at shutdown with `No space left on device` and the machine boots the old image.
+`tests/check.sh` caps the pair at 200 MB. `system/usr/lib/bootc/kargs.d/10-fedora-hypr.toml` adds `quiet splash`
 (plymouthd shows the splash only with `splash`/`rhgb` on the cmdline). bootc honours `kargs.d` at
 install **and** on `bootc upgrade`/`switch` — the diff between the booted and the new image's kargs.d is
 applied to the bootloader entries (bootc docs, "Kernel arguments": "changes to kargs.d files included in
