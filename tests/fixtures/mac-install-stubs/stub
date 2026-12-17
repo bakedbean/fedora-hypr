@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Stands in for every outside command mac/install.sh runs (tests/mac_install_test.sh), by the name
+# it is called as. Logs each call to $LOG. The "laptop" is $LAPTOP, a directory used as HOME.
+name=${0##*/}
+echo "$name $*" >>"$LOG"
+case $name in
+  uname) echo Darwin ;;
+  pgrep) exit 1 ;;
+  git) # clone -q URL DEST: just enough of Mousehop's source to bundle
+    if [ "$1" = clone ]; then
+      mkdir -p "$4/scripts" "$4/mousehop"
+      for s in makeicns copy-macos-dylib; do printf '#!/bin/sh\n' >"$4/scripts/$s.sh"; chmod +x "$4/scripts/$s.sh"; done
+    fi ;;
+  cargo)
+    [ -z "${FAIL_BUILD:-}" ] || exit 101
+    [ "$1" != bundle ] || mkdir -p ../target/release/bundle/osx/Mousehop.app/Contents/MacOS
+    ;;
+  cp) # the crate isn't really built, so its binary doesn't exist
+    case $1 in */trackpad-bridge) : >"$2/trackpad-bridge" ;; *) /bin/cp "$@" ;; esac ;;
+  launchctl) # Mousehop writes its certificate on first start
+    case $* in bootstrap*mousehop.plist) [ -e "$HOME/.config/mousehop/mousehop.pem" ] || /bin/cp "$MAC_PEM" "$HOME/.config/mousehop/mousehop.pem" ;; esac ;;
+  ssh) # -o BatchMode=yes TARGET COMMAND
+    shift 3
+    HOME=$LAPTOP PATH=$LAPTOP/bin /bin/sh -c "$*" ;;
+esac

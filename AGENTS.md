@@ -60,6 +60,7 @@ system/                    copied verbatim onto / in the image
 overview/                  Rust crate: the live window overview (fedora-hypr-overview); unit tests run in the build
 screensaver/               Rust crate: the wallpaper as an animated terminal scene; assets/ come from gen-hypedora-wallpaper.py --layers
 mousehop/                  pinned upstream ref + patches + fetch.sh for Mousehop (Mac input sharing); the image and the Mac build from it
+mac/{install,uninstall}.sh  the Mac side: builds mousehop/ and trackpad-bridge/, LaunchAgents, pairing (tests/mac_install_test.sh, HOST-side)
 trackpad-bridge/           Rust crate, two binaries: fedora-hypr-trackpad (the laptop's receiver) and trackpad-bridge (macOS only)
 tools/overview-proto/      the throwaway capture prototype it grew from (not built; docs/overview-capture-prototype.md)
 tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh, workspace_bg_test.sh, scripts_test.sh, binds_test.sh, hypr_lua_test.sh
@@ -523,6 +524,8 @@ scrolling; `trackpad-bridge` on the Mac sends contacts of three or more fingers 
   which is how the Mac companion knows the laptop is active. Both machines must run the same build.
 - Without `0002-verify-peer.patch` the Mac sends keystrokes to whatever answers at the laptop's address.
   Mousehop has one list of trusted peers, so a laptop authorized for this check could also control the Mac.
+- `mac/install.sh` pins cargo-bundle 0.11.0: 0.12 rejects this Mousehop's bundle settings. Re-check on a bump.
+  It never edits a Mousehop config that has anything in it (Mousehop itself creates an empty one).
 - The receiver's touchpad says it is on USB: libinput mutes a "built-in" touchpad while the lid is closed.
 - The companion's event tap froze all Mac input when its Accessibility permission was removed (2026-12-17): it
   re-enabled a tap macOS had disabled. So the tap exists only while the laptop is controlled, a disabled tap means

@@ -194,6 +194,10 @@ login uses the old `hyprland.conf` again.
   "custom/mousehop": { "exec": "fh-mousehop-status", "interval": 5, "signal": 11, "return-type": "json" },
   ```
 
+  Then, in a clone of this repo on the Mac (it needs Homebrew, Rust and an SSH key login to the laptop):
+  `mac/install.sh USER@LAPTOP [left|right|top|bottom]`, the side the laptop is on. It builds both programs,
+  pairs the machines, starts them at login, and leaves allowing them under Accessibility to you; that has to
+  be repeated whenever you rebuild. `mac/uninstall.sh` undoes it. Stuck pointer: Ctrl+Shift+Command+Option.
   It doesn't work on the login screen.
 
 ## CI
