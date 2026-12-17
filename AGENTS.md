@@ -522,6 +522,8 @@ scrolling; `trackpad-bridge` on the Mac sends contacts of three or more fingers 
   checks, and confirm `mousehop/src/macos_power.rs` still names its assertion "Mousehop: controlling a peer",
   which is how the Mac companion knows the laptop is active. Both machines must run the same build.
 - Without `0002-verify-peer.patch` the Mac sends keystrokes to whatever answers at the laptop's address.
+  Mousehop has one list of trusted peers, so a laptop authorized for this check could also control the Mac.
+- The receiver's touchpad says it is on USB: libinput mutes a "built-in" touchpad while the lid is closed.
 - Waybar's `custom/mousehop` uses signal 11. `fedora-hypr-trackpad` keeps its PID in
   `$XDG_RUNTIME_DIR/fedora-hypr-trackpad.active` while the laptop is being controlled.
 - Hyprland needs a moment to open a new touchpad: contacts sent right after it appears are lost.

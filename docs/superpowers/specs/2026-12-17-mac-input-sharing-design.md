@@ -58,7 +58,9 @@ Built from one pinned upstream commit (v0.17.1) with two patches kept in this re
   so a machine impersonating the laptop would receive keystrokes. With the patch, the Mac connects
   only to a laptop whose fingerprint it has authorized.
 
-Drop each patch once a release includes it. The Mac's config authorizes the laptop only for this check.
+Drop each patch once a release includes it. Mousehop keeps one list of
+trusted peers, so authorizing the laptop for this check also lets it control the Mac if it is ever
+configured to.
 The Mac runs the full app bundle, built from the same patched source, so it keeps its menu bar
 indicator (the user's choice).
 

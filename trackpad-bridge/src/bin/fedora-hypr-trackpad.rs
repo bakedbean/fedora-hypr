@@ -85,7 +85,8 @@ mod linux {
             let properties: AttributeSet<PropType> = [PropType::POINTER, PropType::BUTTONPAD].into_iter().collect();
             let device = VirtualDevice::builder()?
                 .name("mac-trackpad-bridge touchpad")
-                .input_id(InputId::new(BusType::BUS_VIRTUAL, 0x1d6b, 0x0265, 1))
+                // USB: libinput takes other buses for a built-in touchpad and mutes it with the lid closed
+                .input_id(InputId::new(BusType::BUS_USB, 0x1d6b, 0x0265, 1))
                 .with_keys(&keys)?
                 .with_properties(&properties)?
                 .with_absolute_axis(&axis(pad::ABS_X, pad::X))?
