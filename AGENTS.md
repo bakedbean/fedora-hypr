@@ -524,6 +524,10 @@ scrolling; `trackpad-bridge` on the Mac sends contacts of three or more fingers 
 - Without `0002-verify-peer.patch` the Mac sends keystrokes to whatever answers at the laptop's address.
   Mousehop has one list of trusted peers, so a laptop authorized for this check could also control the Mac.
 - The receiver's touchpad says it is on USB: libinput mutes a "built-in" touchpad while the lid is closed.
+- The companion's event tap froze all Mac input when its Accessibility permission was removed (2026-12-17): it
+  re-enabled a tap macOS had disabled. So the tap exists only while the laptop is controlled, a disabled tap means
+  exit, and the permission is re-checked by a new process, because a running one keeps getting its old answer.
+  After touching `mac/tap.rs`: `cargo test -- --include-ignored` on a Mac, and test removal with a timed kill.
 - Waybar's `custom/mousehop` uses signal 11. `fedora-hypr-trackpad` keeps its PID in
   `$XDG_RUNTIME_DIR/fedora-hypr-trackpad.active` while the laptop is being controlled.
 - Hyprland needs a moment to open a new touchpad: contacts sent right after it appears are lost.
