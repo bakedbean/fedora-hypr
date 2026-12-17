@@ -59,8 +59,8 @@ Built from one pinned upstream commit (v0.17.1) with two patches kept in this re
   only to a laptop whose fingerprint it has authorized.
 
 Drop each patch once a release includes it. The Mac's config authorizes the laptop only for this check.
-The Mac runs a daemon-only build, with no menu bar app. If that build can't capture input, fall back
-to the full app bundle with the same patches.
+The Mac runs the full app bundle, built from the same patched source, so it keeps its menu bar
+indicator (the user's choice).
 
 ### Companion and receiver
 
@@ -87,14 +87,21 @@ The companion gets its own SSH key, restricted on the laptop to running only the
 - `mousehop.service` user unit, **off by default**; each user opts in with
   `systemctl --user enable --now mousehop`. `ConditionUser=!@system` keeps it out of the greeter.
 - firewalld: allow the `mousehop` service (4252/udp) in the `public` zone. Nothing listens until opt-in.
-- `tests/check.sh`: binaries present, unit valid and not enabled, firewall rule, and receiver frame
-  handling. README: pairing steps. No addresses or fingerprints are committed.
+- Waybar indicator (the user's request): a `custom/mousehop` module in the default config, shown while
+  the user's `mousehop.service` is running and hidden otherwise, with a tooltip. Backed by a small
+  `fh-mousehop-status` script and coloured by the active theme. Display only, no click action.
+- `tests/check.sh`: binaries present, unit valid and not enabled, firewall rule, receiver frame
+  handling, and the indicator's running and stopped output. README: pairing steps. No addresses or
+  fingerprints are committed.
+
+The image never edits an existing `~/.config/waybar`, and the user's laptop has a customised one, so
+the module is added there by hand, after a backup, as part of setup.
 
 sshd stays off by default in the image; the gesture half needs it enabled, as it is on the laptop now.
 
 ### On the Mac
 
-`mac/install.sh` builds both programs and installs them with two LaunchAgents; `mac/uninstall.sh`
+`mac/install.sh` builds Mousehop.app and the companion and starts both at login with LaunchAgents; `mac/uninstall.sh`
 reverses it. Each program needs Accessibility permission, granted by hand, and again after each
 rebuild because local builds have no stable signing identity.
 
@@ -103,12 +110,12 @@ rebuild because local builds have no stable signing identity.
 - Unit tests: frame parsing, finger tracking, the three-finger threshold, lift on disconnect.
 - `make check` passes in full.
 - On the machines: swipes in four directions; Mac gestures after killing the companion mid-control;
-  Mac sleep and wake; laptop Wi-Fi off and on; trackpad off and on; the Mac refusing a laptop with
+  Mac sleep and wake; both indicators appearing and disappearing with Mousehop; laptop Wi-Fi off and on; trackpad off and on; the Mac refusing a laptop with
   an unknown certificate.
 
 ## Order of work
 
-1. Image side: Mousehop, receiver, unit, firewall, checks. Try it with a local image build.
+1. Image side: Mousehop, receiver, unit, firewall, Waybar indicator, checks. Try it with a local image build.
 2. Mac side: companion, installer, LaunchAgents.
 3. Remove the test files, the hand-started services and the unpatched Mac app.
 
