@@ -379,6 +379,13 @@ check test -x /usr/libexec/bluetooth/bluetoothd
 check firewall-offline-cmd --zone=public --query-service=tether
 check firewall-offline-cmd --zone=public --query-service=mdns
 check test "$(firewall-offline-cmd --get-default-zone)" = public
+# Mousehop (Mac input sharing): opt-in, so installed and allowed but never enabled by the image
+check bash -c 'mousehop --version | grep -q "0\.17\.1"'
+check bash -c 'libs=$(ldd /usr/bin/mousehop) && ! grep -q "not found" <<<"$libs"'
+check env XDG_RUNTIME_DIR=/tmp systemd-analyze verify --user /usr/lib/systemd/user/mousehop.service
+check bash -c 'systemctl --global preset mousehop.service; test "$(systemctl --global is-enabled mousehop.service)" = disabled'
+check grep -qx 'ConditionUser=!@system' /usr/lib/systemd/user/mousehop.service
+check firewall-offline-cmd --zone=public --query-service=mousehop
 # keep the phone's audio on the phone: exactly one system file may set bluez5.roles
 check test "$(grep -rl 'bluez5.roles' /usr/share/wireplumber /etc/wireplumber 2>/dev/null | wc -l)" = 1
 check grep -q 'bluez5.roles = \[ a2dp_source bap_source hfp_ag \]' /usr/share/wireplumber/wireplumber.conf.d/51-fedora-hypr-no-phone-audio.conf
