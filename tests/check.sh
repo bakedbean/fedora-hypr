@@ -389,6 +389,22 @@ check firewall-offline-cmd --zone=public --query-service=mousehop
 # fedora-hypr-trackpad (trackpad-bridge/ crate): the Mac runs it over SSH. 334 is BTN_TOOL_TRIPLETAP
 check bash -c 'printf "a 1\nt 1,.4,.5 2,.5,.5 3,.6,.5\n" | XDG_RUNTIME_DIR=$(mktemp -d) fedora-hypr-trackpad --dry-run | grep -qx "1 334 1"'
 check bash -c 'd=$(mktemp -d); printf "a 1\n" | XDG_RUNTIME_DIR=$d fedora-hypr-trackpad --dry-run && test -z "$(ls -A "$d")"'
+# fh-mousehop-status (Waybar custom/mousehop): $1 = exit status of `systemctl is-active`, $2 = PID in the state file
+mousehop_status() {
+  local d; d=$(mktemp -d)
+  printf '#!/bin/sh\nexit %s\n' "$1" > "$d/systemctl"; chmod +x "$d/systemctl"
+  if [ -n "${2:-}" ]; then echo "$2" > "$d/fedora-hypr-trackpad.active"; fi
+  PATH=$d:$PATH XDG_RUNTIME_DIR=$d fh-mousehop-status 2>/dev/null | jq -rc '[.text != "", .class // "", .tooltip // ""] | join("|")'
+  rm -rf "$d"
+}
+check test "$(mousehop_status 3)" = "false||"
+check test "$(mousehop_status 3 $$)" = "false||"
+check test "$(mousehop_status 0)" = "true|running|Mousehop is running"
+check test "$(mousehop_status 0 $$)" = "true|active|Controlled by another computer"
+# a receiver that was killed leaves its file behind; 4194305 is above the largest possible PID
+check test "$(mousehop_status 0 4194305)" = "true|running|Mousehop is running"
+check bash -c 'sed "s|//.*||" /usr/share/fedora-hypr/default/waybar/config.jsonc | jq -e ".\"custom/mousehop\" | .signal == 11 and .interval == 5 and .exec == \"fh-mousehop-status\""'
+check grep -q '"custom/mousehop"\]' /usr/share/fedora-hypr/default/waybar/config.jsonc
 # keep the phone's audio on the phone: exactly one system file may set bluez5.roles
 check test "$(grep -rl 'bluez5.roles' /usr/share/wireplumber /etc/wireplumber 2>/dev/null | wc -l)" = 1
 check grep -q 'bluez5.roles = \[ a2dp_source bap_source hfp_ag \]' /usr/share/wireplumber/wireplumber.conf.d/51-fedora-hypr-no-phone-audio.conf

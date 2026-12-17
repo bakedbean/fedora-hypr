@@ -183,6 +183,19 @@ login uses the old `hyprland.conf` again.
   Message Notifications" and "Sync Contacts" under Settings → Bluetooth → (i) for this computer.
   `tether --bt-setup` should print nothing left to do. Copied files land in `~/Downloads`.
 
+- Share a Mac's keyboard and trackpad: push the pointer off the edge of the Mac's screen and carry on here,
+  three-finger gestures included. [Mousehop](https://github.com/jondkinney/mousehop) is preinstalled but off,
+  since it accepts input from the network. Turn it on with `systemctl --user enable --now mousehop`, and turn
+  on SSH, which carries the gestures (`sudo systemctl enable --now sshd`). Mousehop's port (4252/udp) is open
+  in the firewall. Waybar shows a mouse while Mousehop runs, coloured while the Mac is in control. If you
+  have your own `~/.config/waybar/config.jsonc`, add `"custom/mousehop"` to one of its module lists, plus:
+
+  ```jsonc
+  "custom/mousehop": { "exec": "fh-mousehop-status", "interval": 5, "signal": 11, "return-type": "json" },
+  ```
+
+  It doesn't work on the login screen.
+
 ## CI
 
 `.github/workflows/build.yml` builds the image with BuildKit (`docker buildx`), pushes it to a

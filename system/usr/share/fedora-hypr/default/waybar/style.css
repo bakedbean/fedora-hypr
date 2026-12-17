@@ -82,7 +82,8 @@ tooltip {
 
 #custom-screenrecording-indicator,
 #custom-idle-indicator,
-#custom-notification-silencing-indicator {
+#custom-notification-silencing-indicator,
+#custom-mousehop {
   min-width: 12px;
   margin-left: 5px;
   margin-right: 0;
@@ -95,7 +96,8 @@ tooltip {
 }
 
 #custom-idle-indicator.active,
-#custom-notification-silencing-indicator.active {
+#custom-notification-silencing-indicator.active,
+#custom-mousehop.active {
   color: #a55555;
 }
 

@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Waybar module (custom/mousehop): shown while mousehop.service runs, .active while another
+# computer controls this one. fedora-hypr-trackpad writes the state file and signals Waybar.
+set -uo pipefail
+
+if ! systemctl --user is-active --quiet mousehop.service; then
+  echo '{"text": ""}'
+  exit 0
+fi
+
+state=${XDG_RUNTIME_DIR:-/run/user/$UID}/fedora-hypr-trackpad.active
+# The file holds the receiver's PID: one left by a killed receiver doesn't count.
+if [ -r "$state" ] && kill -0 "$(<"$state")" 2>/dev/null; then
+  echo '{"text": "󰍽", "tooltip": "Controlled by another computer", "class": "active"}'
+else
+  echo '{"text": "󰍽", "tooltip": "Mousehop is running", "class": "running"}'
+fi
