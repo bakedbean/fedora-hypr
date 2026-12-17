@@ -386,6 +386,9 @@ check env XDG_RUNTIME_DIR=/tmp systemd-analyze verify --user /usr/lib/systemd/us
 check bash -c 'systemctl --global preset mousehop.service; test "$(systemctl --global is-enabled mousehop.service)" = disabled'
 check grep -qx 'ConditionUser=!@system' /usr/lib/systemd/user/mousehop.service
 check firewall-offline-cmd --zone=public --query-service=mousehop
+# fedora-hypr-trackpad (trackpad-bridge/ crate): the Mac runs it over SSH. 334 is BTN_TOOL_TRIPLETAP
+check bash -c 'printf "a 1\nt 1,.4,.5 2,.5,.5 3,.6,.5\n" | XDG_RUNTIME_DIR=$(mktemp -d) fedora-hypr-trackpad --dry-run | grep -qx "1 334 1"'
+check bash -c 'd=$(mktemp -d); printf "a 1\n" | XDG_RUNTIME_DIR=$d fedora-hypr-trackpad --dry-run && test -z "$(ls -A "$d")"'
 # keep the phone's audio on the phone: exactly one system file may set bluez5.roles
 check test "$(grep -rl 'bluez5.roles' /usr/share/wireplumber /etc/wireplumber 2>/dev/null | wc -l)" = 1
 check grep -q 'bluez5.roles = \[ a2dp_source bap_source hfp_ag \]' /usr/share/wireplumber/wireplumber.conf.d/51-fedora-hypr-no-phone-audio.conf

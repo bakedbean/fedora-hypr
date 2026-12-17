@@ -51,6 +51,14 @@ RUN --mount=type=cache,target=/root/.cargo/registry \
     cargo test --release --locked -p mousehop-input-emulation -p mousehop \
     && cargo build --release --locked \
     && install -Dm755 target/release/mousehop /out/bin/mousehop
+# The receiver for the Mac's trackpad gestures (trackpad-bridge/; its other binary is macOS only).
+COPY trackpad-bridge/ /src/trackpad-bridge/
+WORKDIR /src/trackpad-bridge
+RUN --mount=type=cache,target=/root/.cargo/registry \
+    --mount=type=cache,target=/src/trackpad-bridge/target \
+    cargo test --release --locked \
+    && cargo build --release --locked --bin fedora-hypr-trackpad \
+    && install -Dm755 target/release/fedora-hypr-trackpad /out/bin/fedora-hypr-trackpad
 
 # --- Stage 2: ngrok, not packaged for Fedora. Pinned .deb from ngrok's apt repo (the
 # tarball URL is unversioned); a static Go binary, so only /usr/local/bin/ngrok is kept.
@@ -92,6 +100,7 @@ COPY --from=rust-build /out/bin/waybar-docker /usr/bin/waybar-docker
 COPY --from=rust-build /out/bin/fedora-hypr-overview /usr/bin/fedora-hypr-overview
 COPY --from=rust-build /out/bin/fedora-hypr-screensaver /usr/bin/fedora-hypr-screensaver
 COPY --from=rust-build /out/bin/mousehop /usr/bin/mousehop
+COPY --from=rust-build /out/bin/fedora-hypr-trackpad /usr/bin/fedora-hypr-trackpad
 COPY --from=ngrok-fetch /out/bin/ngrok /usr/bin/ngrok
 
 # tether in its own layer so a version bump does not re-run the package layer
