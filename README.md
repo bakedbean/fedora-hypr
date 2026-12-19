@@ -243,7 +243,7 @@ fedora-hypr/
 │       ├── skel/.config/          # thin per-user config seeded on first login; hypr/hyprland.lua loads the defaults
 │       │                            # (hypridle.conf / hyprlock.conf live here: both only search ~/.config/hypr)
 │       ├── skel/.local/share/applications/  # Alacritty.desktop (xdg-terminal-exec keys), Docker + Disk Usage TUI launchers
-│       ├── greetd/config.toml     # tuigreet → uwsm start -e -D Hyprland hyprland.desktop (RPM-owned session)
+│       ├── greetd/config.toml     # fh-greeter (tuigreet, HYPEDORA + Rosé Pine) → uwsm start -e -D Hyprland hyprland.desktop (RPM-owned session)
 │       ├── plymouth/plymouthd.conf # Theme=hypedora
 │       └── ...                    # NetworkManager, environment.d, sudoers.d, profile.d
 ├── tests/                       # check.sh (in-image self-check) + scripts_test.sh, theme_test.sh, binds_test.sh, hypr_lua_test.sh

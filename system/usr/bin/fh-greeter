@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# The login screen: tuigreet with the HYPEDORA wordmark, in Rosé Pine's dark colours.
+# greetd runs this (/etc/greetd/config.toml) as its own user, before anyone has logged in, so it can't
+# follow the user's theme. Nothing here may stop tuigreet from starting: no `set -e`, and the
+# decoration is skipped wherever it doesn't fit.
+
+: "${FH_PATH:=/usr/share/fedora-hypr}"
+
+# The console's 16 colours. 0 is also the screen's background, so it is Rosé Pine's base.
+palette=(
+  191724 eb6f92 31748f f6c177 9ccfd8 c4a7e7 ebbcba e0def4
+  6e6a86 eb6f92 31748f f6c177 9ccfd8 c4a7e7 ebbcba e0def4
+)
+
+# ESC ]P is the Linux console's own sequence; a terminal emulator would wait for its end and show nothing.
+if [[ $(tty) == /dev/tty[0-9]* ]]; then
+  for i in "${!palette[@]}"; do printf '\e]P%X%s' "$i" "${palette[i]}"; done
+  # After a quiet boot the kernel keeps a dummy 80x25 console until something visible is printed, and only
+  # then switches to the real size. Print a character (background-coloured) and give it up to a second.
+  printf '\e[H\e[30m.'
+  for _ in {1..20}; do
+    [[ $(stty size) == "25 80" ]] || break
+    sleep 0.05
+  done
+  printf '\e[0m\e[2J\e[H'
+fi
+
+args=(
+  --time --time-format '%A %-d %B  %H:%M'
+  --remember
+  --asterisks --asterisks-char '•'
+  # Colour names are palette slots: blue = foam, magenta = iris, cyan = rose, yellow = gold, darkgray = muted
+  --theme 'text=gray;time=yellow;container=black;border=darkgray;title=blue;greet=magenta;prompt=blue;input=gray;action=darkgray;button=cyan'
+)
+
+# tuigreet trims each line's trailing spaces, so centring would skew the wordmark: align it left in a box
+# of exactly its width plus the padding. tuigreet adds 1 (the border) to the padding; a box any narrower
+# wraps the wordmark into garbage.
+logo_width=88 padding=2
+box_width=$((logo_width + 2 * (padding + 1)))
+read -r rows cols <<<"$(stty size 2>/dev/null)"
+if ((${cols:-0} >= box_width && ${rows:-0} >= 26)) && [[ -r $FH_PATH/logo.txt ]]; then
+  args+=(
+    --greeting "$(<"$FH_PATH/logo.txt")" --greet-align left
+    --width "$box_width" --container-padding "$padding"
+  )
+fi
+
+exec tuigreet "${args[@]}" --cmd 'uwsm start -e -D Hyprland hyprland.desktop'
