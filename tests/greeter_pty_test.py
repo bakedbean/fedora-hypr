@@ -10,7 +10,7 @@ def set_size(fd, rows, cols):
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def run(rows, cols, fh_path="/usr/share/fedora-hypr", console=False, takeover=None):
+def run(rows, cols, fh_path="/usr/share/fedora-hypr", console=False, takeover=None, power="/nonexistent"):
     """Returns tuigreet's arguments and the script's output. console: pretend to be on /dev/tty1.
     takeover: the size the console changes to once something visible is printed, as the kernel does."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -28,7 +28,7 @@ def run(rows, cols, fh_path="/usr/share/fedora-hypr", console=False, takeover=No
         if pid == 0:
             for fd in (0, 1, 2):
                 os.dup2(slave, fd)
-            env = dict(os.environ, PATH=f"{tmp}:/usr/bin", FH_PATH=fh_path, LC_ALL="C")
+            env = dict(os.environ, PATH=f"{tmp}:/usr/bin", FH_PATH=fh_path, FH_POWER_SUPPLY_DIR=power, LC_ALL="C")
             os.execve("/usr/bin/fh-greeter", ["fh-greeter"], env)
         output, end, status = b"", time.monotonic() + DEADLINE, None
         while status is None:
@@ -77,4 +77,31 @@ assert output.count(b"\x1b]P") == 16 and b"\x1b]P0191724" in output and b"\x1b]P
 assert value(args, "--greeting") == LOGO
 # a console that really is 80x25 gets the plain prompt after the bounded wait
 check_plain(run(25, 80, console=True)[0])
+
+# the battery: a snapshot after the clock, with the % escaped for tuigreet's strftime; the clock alone without one
+CLOCK = "%A %-d %B  %H:%M"
+
+
+def clock(**supplies):
+    """The time format with these power supplies, each given as (capacity, status)."""
+    with tempfile.TemporaryDirectory() as power:
+        for name, (capacity, status) in supplies.items():
+            os.mkdir(f"{power}/{name}")
+            for file, text in (("capacity", capacity), ("status", status)):
+                if text is not None:
+                    with open(f"{power}/{name}/{file}", "w") as f:
+                        f.write(text + "\n")
+        args, output = run(75, 240, power=power)
+        assert output == b"", output
+        return value(args, "--time-format")
+
+
+assert value(wide, "--time-format") == CLOCK
+assert clock(BAT1=("83", "Discharging")) == CLOCK + "   Battery 83%%"
+assert clock(BAT0=("7", "Charging")) == CLOCK + "   Battery 7%%, charging"
+assert clock(BAT1=("100", "Not charging")) == CLOCK + "   Battery 100%%"
+assert clock(BAT1=("50", None)) == CLOCK + "   Battery 50%%"
+assert clock(BAT0=(None, "Unknown"), BAT1=("60", "Full")) == CLOCK + "   Battery 60%%"
+for bad in ({"hid-pen-battery": ("0", "Unknown")}, {"BAT1": ("%Q", "Charging")}, {"BAT1": (None, None)}):
+    assert clock(**bad) == CLOCK, bad
 print("greeter_pty_test: ok")
