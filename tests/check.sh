@@ -41,7 +41,9 @@ check bash -c '! ls /etc/yum.repos.d/ | grep -Eq "^(lionheartp|washkinazy|mineir
 
 # --- Task 3: session plumbing
 check test -f /etc/greetd/config.toml
-check grep -q 'hyprland.desktop' /etc/greetd/config.toml
+check test -x "$(sed -n 's/^command = "\(.*\)"/\1/p' /etc/greetd/config.toml)"
+# the greeter wrapper passes tuigreet the session command, and the wordmark only where it fits
+check python3 "$(dirname "$0")/greeter_pty_test.py"
 # greetd must run as the user its RPM creates (sysusers), not a made-up one
 check getent passwd "$(sed -n 's/^user = "\(.*\)"/\1/p' /etc/greetd/config.toml)"
 check grep -q 'd /var/cache/tuigreet 0755 greetd greetd' /usr/lib/tmpfiles.d/fedora-hypr.conf
