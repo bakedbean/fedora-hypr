@@ -25,8 +25,21 @@ if [[ $(tty) == /dev/tty[0-9]* ]]; then
   printf '\e[0m\e[2J\e[H'
 fi
 
+# tuigreet can't show the battery, so its level is fixed text in the clock's format, read once as the screen
+# starts. Only BAT*: pens and mice are listed here as batteries too. A stray % in the format would break the
+# clock, so nothing but a plain number is let in.
+time_format='%A %-d %B  %H:%M'
+for battery in "${FH_POWER_SUPPLY_DIR:=/sys/class/power_supply}"/BAT*; do
+  level='' status=''
+  { read -r level <"$battery/capacity"; read -r status <"$battery/status"; } 2>/dev/null
+  [[ $level =~ ^[0-9]{1,3}$ ]] || continue
+  time_format+="   Battery $level%%"
+  [[ $status == Charging ]] && time_format+=', charging'
+  break
+done
+
 args=(
-  --time --time-format '%A %-d %B  %H:%M'
+  --time --time-format "$time_format"
   --remember
   --asterisks --asterisks-char '•'
   # Colour names are palette slots: blue = foam, magenta = iris, cyan = rose, yellow = gold, darkgray = muted

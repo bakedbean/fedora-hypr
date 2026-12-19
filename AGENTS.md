@@ -67,7 +67,7 @@ tests/check.sh             in-image self-check (~360 checks); runs theme_test.sh
 tests/hypr_lua_test.sh     loads the Lua config with Hyprland's verifier (every theme, every toggle), rollback guard, and
                            migrates tests/fixtures/legacy-hypr (an old .conf account) end to end
 tests/screensaver_pty_test.py  the screensaver scene in a fake Alacritty: cell sizing, key exit, cleanup (check.sh)
-tests/greeter_pty_test.py  fh-greeter in a pty with a stub tuigreet: palette, deferred takeover, wordmark box width, fallback (check.sh)
+tests/greeter_pty_test.py  fh-greeter in a pty with a stub tuigreet: palette, deferred takeover, wordmark box width, battery, fallback (check.sh)
 tests/hypr_binds.lua       evaluates hyprland.lua against a recording `hl` stub; binds_test.sh reads its output
 tests/fixtures/update-stubs/  stub sudo/skopeo for fh-update-available's behavioural checks in check.sh
 tests/hypr_autostart.lua   same stub idea for hl.exec_cmd: prints each command as load- or hyprland.start-time (check.sh)
@@ -411,6 +411,8 @@ login, so it can't follow the user's theme, and the shipped `rose-pine` theme is
   to 1 s for the real size; without that the wordmark would never show.
 - tuigreet wraps the greeting at `width - 2 * (container-padding + 1)`, and trims trailing spaces, so the
   wordmark is aligned left in a box of exactly its width. Below 94x26 it is left out.
+- The battery level is a snapshot put in `--time-format` (tuigreet has no battery display): it is read when the
+  greeter starts, at boot and after each logout, and doesn't change while the screen is up.
 - Nothing in it may keep tuigreet from starting: no `set -e`, decoration only where it fits.
 - To see it, use a real console (a terminal emulator has neither the palette nor the deferred takeover):
   `make vm`, or boot the image's kernel with a small initramfs holding tuigreet and a fake `GREETD_SOCK`.
