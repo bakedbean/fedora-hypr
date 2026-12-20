@@ -27,15 +27,26 @@ done
 ((EUID == 0)) || exec sudo "$0" "$@"
 
 confirm() { ((yes)) || gum confirm "$1"; }
+# logind's own verdict: it checks the kernel, the swap and the space in it
+can_hibernate() {
+  [[ $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspendThenHibernate 2>/dev/null) == 's "yes"' ]]
+}
+# an empty btrfs subvolume can be removed like a directory
+remove_dir() { rmdir "$dir" 2>/dev/null || btrfs subvolume delete "$dir" >/dev/null 2>&1 || true; }
+# SELinux lets logind and systemd-sleep use a swap file only with this label
+label() { ! selinuxenabled 2>/dev/null || chcon -t swapfile_t "$dir" "$1"; }
 
 if ((remove)); then
   [[ -e $file ]] || { echo "Hibernation is not set up."; exit 0; }
   confirm "Delete the hibernation swap file? The lid will then only suspend." || exit 1
   systemctl stop "$unit" || die "Could not turn the swap file off; nothing was deleted."
   rm -f "$file" || die "Could not delete $file."
-  # an empty btrfs subvolume can be removed like a directory
-  rmdir "$dir" 2>/dev/null || btrfs subvolume delete "$dir" >/dev/null 2>&1 || true
-  say "Hibernation is off: closing the lid only suspends."
+  remove_dir
+  if can_hibernate; then
+    say "The swap file is gone, but this machine has other swap on disk, so it still hibernates."
+  else
+    say "Hibernation is off: closing the lid only suspends."
+  fi
   exit 0
 fi
 
@@ -43,6 +54,16 @@ fi
 if [[ -r $lockdown ]] && ! grep -qF '[none]' "$lockdown"; then
   die "The kernel is in lockdown mode, which does not allow hibernation. Turn Secure Boot off first."
 fi
+
+created=0
+# A swap file this run created must not outlive a failure: the swap unit would turn it on at the next boot.
+fail() {
+  if ((created)); then
+    systemctl stop "$unit" 2>/dev/null
+    rm -f "$file" && remove_dir || echo "Could not delete $file; run fh-setup-hibernation --remove." >&2
+  fi
+  die "$1"
+}
 
 if [[ ! -e $file ]]; then
   fstype=$(findmnt -nvo FSTYPE --target "${dir%/*}") && dev=$(findmnt -nvo SOURCE --target "${dir%/*}") ||
@@ -64,26 +85,27 @@ if [[ ! -e $file ]]; then
   rm -f "$new"
   if [[ $fstype == btrfs ]]; then
     # its own subvolume: btrfs cannot snapshot one that holds an active swap file
-    [[ -d $dir ]] || btrfs subvolume create "$dir" >/dev/null || die "Could not create $dir."
+    rmdir "$dir" 2>/dev/null
+    if [[ ! -e $dir ]]; then
+      btrfs subvolume create "$dir" >/dev/null || die "Could not create $dir."
+    elif [[ $(stat -c %i "$dir") != 256 ]]; then # the inode of every subvolume's root, and of nothing else
+      die "$dir exists and is not a btrfs subvolume. Move it out of the way and try again."
+    fi
     btrfs filesystem mkswapfile --size "${gib}g" "$new" >/dev/null
   else
     mkdir -p "$dir" && mkswap --file "$new" --size "${gib}G" >/dev/null
   fi || { rm -f "$new"; die "Could not create the swap file."; }
-  chmod 700 "$dir" && chmod 600 "$new" && mv "$new" "$file" || { rm -f "$new"; die "Could not create the swap file."; }
+  chmod 700 "$dir" && chmod 600 "$new" && label "$new" && mv "$new" "$file" ||
+    { rm -f "$new"; remove_dir; die "Could not prepare the swap file."; }
+  created=1
+else
+  # `restorecon -R /var` undoes the label; running the script again repairs it
+  label "$file" || die "Could not set the SELinux label on $file."
 fi
 
-# SELinux lets logind and systemd-sleep use a swap file only with this label. Done on every run, so running
-# the script again repairs it after a `restorecon -R /var`, which would undo it.
-if selinuxenabled 2>/dev/null; then
-  chcon -t swapfile_t "$dir" "$file" || die "Could not set the SELinux label on $file."
-fi
+systemctl start "$unit" || fail "Could not turn the swap file on: see journalctl -u $unit"
 
-systemctl start "$unit" || die "Could not turn the swap file on: see journalctl -u $unit"
-
-# logind's own verdict: it has checked the kernel, the swap file and the space in it
-if [[ $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspendThenHibernate 2>/dev/null) != 's "yes"' ]]; then
-  die "The swap file is on, but the system still says it cannot hibernate: see journalctl -b -u systemd-logind"
-fi
+can_hibernate || fail "The system says it cannot hibernate: see journalctl -b -u systemd-logind"
 say "Hibernation is set up."
 echo "Closing the lid suspends, and hibernates after two hours on battery. To wake it up from"
 echo "hibernation press the power button. Save your work and try it once: systemctl hibernate"

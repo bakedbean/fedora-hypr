@@ -14,7 +14,7 @@ stub findmnt 'case $* in *FSTYPE*) echo "${STUB_FS:-btrfs}" ;; *) echo /dev/mapp
 stub lsblk 'echo "${STUB_LSBLK:-crypt}"'
 stub df 'printf "Avail\n  %s\n" "${STUB_AVAIL:-9999}"'
 stub selinuxenabled 'exit 0'
-stub chcon ''
+stub chcon 'exit ${STUB_CHCON:-0}'
 stub systemctl 'exit ${STUB_SYSTEMCTL:-0}'
 stub busctl 'echo "s \"${STUB_CAN:-yes}\""'
 stub gum 'exit 1'
@@ -30,20 +30,31 @@ echo '[none] integrity confidentiality' >"$t/lockdown"
 STUB_AVAIL=$((ram + 9)) run --yes; check test "$rc" -ne 0; check grep -q 'Not enough disk space' <<<"$out"; check test ! -e "$swap"
 STUB_MKSWAP=fail run --yes; check test "$rc" -ne 0; check test ! -e "$swap"; check test ! -e "$swap.new"
 
+# any later failure takes the new swap file away again, or the unit would turn it on at the next boot
+STUB_CHCON=1 run --yes; check test "$rc" -ne 0; check test ! -e "$FH_SWAP_DIR"
+STUB_SYSTEMCTL=1 run --yes; check test "$rc" -ne 0; check test ! -e "$FH_SWAP_DIR"
+STUB_CAN=na run --yes; check test "$rc" -ne 0; check test ! -e "$FH_SWAP_DIR"
+# an ordinary directory in the way is refused untouched, an empty one replaced by a subvolume
+mkdir "$FH_SWAP_DIR"; touch "$FH_SWAP_DIR/keep"
+run --yes; check test "$rc" -ne 0; check test -e "$FH_SWAP_DIR/keep"; check test ! -e "$swap"
+rm "$FH_SWAP_DIR/keep"
+
 # created at RAM size, private, labelled, turned on
 run --yes; check test "$rc" = 0
 check test "$(stat -c %a "$swap")" = 600
 check grep -q "^btrfs filesystem mkswapfile --size ${ram}g " "$STUB_LOG"
-check grep -qx "chcon -t swapfile_t $FH_SWAP_DIR $swap" "$STUB_LOG"
+check grep -qx "chcon -t swapfile_t $FH_SWAP_DIR $swap.new" "$STUB_LOG"
+check grep -q '^btrfs subvolume create' "$STUB_LOG"
 check grep -qx 'systemctl start var-swap-swapfile.swap' "$STUB_LOG"
 check bash -c '! grep -q "not encrypted" <<<"$1"' _ "$out"
 # again: keeps the file, repairs the label
 run; check test "$rc" = 0; check bash -c '! grep -q mkswapfile "$STUB_LOG"'; check grep -q '^chcon' "$STUB_LOG"
-# logind's "no" is reported as a failure
-STUB_CAN=na run --yes; check test "$rc" -ne 0
+# logind's "no" is reported as a failure, but a swap file from an earlier run is kept
+STUB_CAN=na run --yes; check test "$rc" -ne 0; check test -e "$swap"
 # removal: kept when it cannot be turned off, gone otherwise, and fine when there is none
 STUB_SYSTEMCTL=1 run --remove --yes; check test "$rc" -ne 0; check test -e "$swap"
-run --remove --yes; check test "$rc" = 0; check test ! -e "$FH_SWAP_DIR"
+STUB_CAN=na run --remove --yes; check test "$rc" = 0; check test ! -e "$FH_SWAP_DIR"; check grep -q 'only suspends' <<<"$out"
+run --yes; run --remove --yes; check grep -q 'other swap on disk' <<<"$out"
 run --remove; check test "$rc" = 0
 # another filesystem, unencrypted
 STUB_FS=xfs STUB_LSBLK=part run --yes; check test "$rc" = 0

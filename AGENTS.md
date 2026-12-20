@@ -406,8 +406,9 @@ initramfs, kargs parse); not yet seen on a real boot — if the splash does not 
 ## Sleep and hibernation
 
 Closing the lid runs logind's `sleep` action: the first of suspend-then-hibernate and suspend that the machine
-supports. Hibernation needs a disk swap (zram doesn't count), which only `fh-setup-hibernation` creates, so the
-image's config is harmless on a machine that hasn't run it.
+supports. Hibernation needs a disk swap (zram doesn't count). The image and `bootc install` create none, so it
+normally starts with `fh-setup-hibernation`, but that is not a gate: a swap partition or file the user already
+has makes the lid hibernate too, and `--remove` then says so.
 - The swap file is `/var/swap/swapfile`, in a btrfs subvolume of its own. Its unit ships in the image with a
   `ConditionPathExists`, so nothing is added to `/etc` and a rollback to an older image just has no swap.
 - It must be labelled `swapfile_t` (directory too): Fedora's policy gives `systemd_logind_t` and

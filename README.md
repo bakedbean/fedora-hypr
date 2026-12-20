@@ -165,9 +165,12 @@ login uses the old `hyprland.conf` again.
 - Hibernation: `fh-setup-hibernation` (or Setup → Hibernation in `fh-menu`), once per machine, creates a swap
   file as large as the RAM. From then on closing the lid (or System → Suspend) suspends, and hibernates after
   two hours on battery, or when the battery drops below 5 %; wake it with the power button. On AC power it
-  stays suspended. Without the swap file the lid only suspends. Secure Boot must be off, since the kernel
+  stays suspended. Without swap on disk the lid only suspends; a swap
+  partition or file you made yourself counts too, encrypted or not. Secure Boot must be off, since the kernel
   refuses to hibernate with it on. The memory image goes to the same disk, so it is only as protected as that:
-  encrypted if the disk is. `fh-setup-hibernation --remove` undoes it. For another delay, put
+  encrypted if the disk is. `fh-setup-hibernation --remove` undoes it.
+  **Not yet tried on a real laptop** (only in a VM), so save your work and test it before relying on it: run
+  `systemctl hibernate`, then close the lid on battery with a short delay. For another delay, put
   `HibernateDelaySec=` under `[Sleep]` in `/etc/systemd/sleep.conf.d/50-local.conf`.
 - Screensaver: an Alacritty-based terminal screensaver (animated by `tte` from
   `terminaltexteffects`) starts after 2.5 minutes idle and shows the HYPEDORA wordmark
