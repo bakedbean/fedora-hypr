@@ -420,8 +420,9 @@ has makes the lid hibernate too, and `--remove` then says so.
 - An EC wake-up (the Framework 12 makes many below 10 %) ends the cycle, and logind starts a new one with a new
   two hours while the lid is shut. What ends that is systemd hibernating at once below 5 %.
 - Tested end to end in QEMU with SELinux enforcing (2026-12-19): setup, hibernate, suspend-then-hibernate, resume
-  into the same session, removal. Not yet on a laptop, so also not with LUKS + TPM or the real RTC wake-up. Two
-  traps of the VM: unless `iTCO_wdt` is blacklisted on its command line, the emulated watchdog resets it 0.3 s
+  into the same session, removal. The same day on the Framework 12 (BIOS 03.04, LUKS + TPM): hibernate and resume,
+  and lid closed on battery with a 2 min delay, which woke itself on time, hibernated and resumed. Not yet: the full
+  2 h, the low-battery case, the Framework 16. Two traps of the VM: unless `iTCO_wdt` is blacklisted on its command line, the emulated watchdog resets it 0.3 s
   after a good resume (the laptop loads that driver too: suspect it first if resume ends in a reboot), and no RTC
   alarm wakes it from suspend, so send `system_powerdown` on the monitor once the delay has passed.
 - To measure drain, read UPower's history (`GetHistory` on `battery_BAT1`) across the gaps between

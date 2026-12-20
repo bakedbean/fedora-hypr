@@ -169,7 +169,7 @@ login uses the old `hyprland.conf` again.
   partition or file you made yourself counts too, encrypted or not. Secure Boot must be off, since the kernel
   refuses to hibernate with it on. The memory image goes to the same disk, so it is only as protected as that:
   encrypted if the disk is. `fh-setup-hibernation --remove` undoes it.
-  **Not yet tried on a real laptop** (only in a VM), so save your work and test it before relying on it: run
+  It works on the Framework 12; on any other machine, save your work and test it before relying on it: run
   `systemctl hibernate`, then close the lid on battery with a short delay. For another delay, put
   `HibernateDelaySec=` under `[Sleep]` in `/etc/systemd/sleep.conf.d/50-local.conf`.
 - Screensaver: an Alacritty-based terminal screensaver (animated by `tte` from
