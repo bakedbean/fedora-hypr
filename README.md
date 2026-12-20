@@ -162,6 +162,13 @@ login uses the old `hyprland.conf` again.
   `kargs.d` on install and reconciles it on upgrade, so installs made before the theme landed get the
   args with their next `fh-update`; if the splash still doesn't show, check with `rpm-ostree kargs` and
   add them once with `sudo rpm-ostree kargs --append=quiet --append=splash` (then reboot).
+- Hibernation: `fh-setup-hibernation` (or Setup → Hibernation in `fh-menu`), once per machine, creates a swap
+  file as large as the RAM. From then on closing the lid (or System → Suspend) suspends, and hibernates after
+  two hours on battery, or when the battery drops below 5 %; wake it with the power button. On AC power it
+  stays suspended. Without the swap file the lid only suspends. Secure Boot must be off, since the kernel
+  refuses to hibernate with it on. The memory image goes to the same disk, so it is only as protected as that:
+  encrypted if the disk is. `fh-setup-hibernation --remove` undoes it. For another delay, put
+  `HibernateDelaySec=` under `[Sleep]` in `/etc/systemd/sleep.conf.d/50-local.conf`.
 - Screensaver: an Alacritty-based terminal screensaver (animated by `tte` from
   `terminaltexteffects`) starts after 2.5 minutes idle and shows the HYPEDORA wordmark
   (`~/.config/fedora-hypr/branding/screensaver.txt`, seeded from `logo.txt`) with a random text
@@ -269,8 +276,12 @@ each adapted file says so in its header. Everything else is under `LICENSE`.
 
 ## Framework 12 notes
 
-_(Verification on Framework 12 hardware is tracked as a follow-on task; this section will be filled in
-with any hardware-specific findings — e.g. required kernel args — once that pass is done.)_
+- **Battery while suspended** (i5-1334U, BIOS 03.04, WD SN770M, HDMI card): about 0.9 % per hour over 49 hours
+  with the lid closed (s2idle, December 2026), so roughly 20 % a day; set up hibernation (see "Day 2").
+  At 10 % the firmware's low-battery alarm starts waking the machine every two minutes or so, and it drained
+  completely that way. One
+  [forum report](https://community.frame.work/t/high-power-drain-when-suspended-due-to-acpi-table-with-workaround/85433)
+  has BIOS 03.07 to 03.09 using 3–5 % per hour with another SSD: measure before and after a BIOS update.
 
 ## Framework 16 notes
 

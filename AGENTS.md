@@ -53,7 +53,8 @@ system/                    copied verbatim onto / in the image
   usr/libexec/fedora-hypr/hypr-conf2lua   Python: .conf → Lua converter + verified migration (see "Hyprland config (Lua)")
   usr/lib/systemd/system-preset/05-fedora-hypr.preset   disable sshd + getty@tty1 (survives first-boot preset-all)
   usr/lib/systemd/user-preset/05-fedora-hypr.preset     disable grub-boot-success.timer (beats 90-default-user's enable)
-  usr/lib/systemd/logind.conf.d/10-fedora-hypr.conf   HandlePowerKey=ignore so Hyprland's XF86PowerOff bind opens fh-menu system
+  usr/lib/systemd/logind.conf.d/10-fedora-hypr.conf   HandlePowerKey=ignore so Hyprland's XF86PowerOff bind opens fh-menu system; HandleLidSwitch=sleep
+  usr/lib/systemd/sleep.conf.d/10-fedora-hypr.conf, system/var-swap-swapfile.swap   suspend-then-hibernate; see "Sleep and hibernation"
   usr/share/plymouth/themes/hypedora/   boot splash (script-module Plymouth theme, HYPEDORA wordmark); selected by etc/plymouth/plymouthd.conf
   usr/lib/bootc/kargs.d/10-fedora-hypr.toml   kernel args "quiet splash" (bootc applies at install, reconciles on upgrade)
   usr/share/glib-2.0/schemas/10-fedora-hypr.gschema.override   system-wide GSettings defaults (Nautilus/GTK show hidden files); compiled in 20-services.sh
@@ -71,6 +72,7 @@ tests/greeter_pty_test.py  fh-greeter in a pty with a stub tuigreet: palette, de
 tests/hypr_binds.lua       evaluates hyprland.lua against a recording `hl` stub; binds_test.sh reads its output
 tests/fixtures/update-stubs/  stub sudo/skopeo for fh-update-available's behavioural checks in check.sh
 tests/hypr_autostart.lua   same stub idea for hl.exec_cmd: prints each command as load- or hyprland.start-time (check.sh)
+tests/hibernation_test.sh  fh-setup-hibernation against stub disk tools, plus the shipped lid/delay/swap-unit config (check.sh)
 tests/migrate_test.sh      HOST-side test of tools/migrate-home.sh on a fabricated home (make test-migrate)
 tests/bump_tether_test.sh  HOST-side test of tools/bump-tether.sh with stub curl/dnf/engine (tests/fixtures/bump-tether-stubs; make test-tools)
 tests/bump_wsx_test.sh     HOST-side test of tools/bump-wsx.sh with a stub curl (tests/fixtures/bump-wsx-stubs; make test-tools)
@@ -400,6 +402,29 @@ update; `rpm-ostree kargs` (present in the image) shows the result and is only a
 them by hand. Verified so far only inside the image (`tests/check.sh`: theme selected, inside the
 initramfs, kargs parse); not yet seen on a real boot — if the splash does not appear, look at
 `journalctl -b -u plymouth-start` and `cat /proc/cmdline` (needs `splash`) first.
+
+## Sleep and hibernation
+
+Closing the lid runs logind's `sleep` action: the first of suspend-then-hibernate and suspend that the machine
+supports. Hibernation needs a disk swap (zram doesn't count), which only `fh-setup-hibernation` creates, so the
+image's config is harmless on a machine that hasn't run it.
+- The swap file is `/var/swap/swapfile`, in a btrfs subvolume of its own. Its unit ships in the image with a
+  `ConditionPathExists`, so nothing is added to `/etc` and a rollback to an older image just has no swap.
+- It must be labelled `swapfile_t` (directory too): Fedora's policy gives `systemd_logind_t` and
+  `systemd_sleep_t` access to that type and not to `var_t`, the path's default. `restorecon -R /var` undoes it;
+  running the script again repairs it.
+- No `resume=` argument: systemd-sleep writes the device and offset to the EFI variable `HibernateLocation`, and
+  `systemd-hibernate-resume-generator` in the initramfs reads it, after the LUKS device is unlocked. base-main's
+  dracut config already includes it; `tests/hibernation_test.sh` checks that it stays.
+- An EC wake-up (the Framework 12 makes many below 10 %) ends the cycle, and logind starts a new one with a new
+  two hours while the lid is shut. What ends that is systemd hibernating at once below 5 %.
+- Tested end to end in QEMU with SELinux enforcing (2026-12-19): setup, hibernate, suspend-then-hibernate, resume
+  into the same session, removal. Not yet on a laptop, so also not with LUKS + TPM or the real RTC wake-up. Two
+  traps of the VM: unless `iTCO_wdt` is blacklisted on its command line, the emulated watchdog resets it 0.3 s
+  after a good resume (the laptop loads that driver too: suspect it first if resume ends in a reboot), and no RTC
+  alarm wakes it from suspend, so send `system_powerdown` on the monitor once the delay has passed.
+- To measure drain, read UPower's history (`GetHistory` on `battery_BAT1`) across the gaps between
+  `PM: suspend entry` and `PM: suspend exit`.
 
 ## Login screen
 
