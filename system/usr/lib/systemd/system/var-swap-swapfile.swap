@@ -1,0 +1,11 @@
+[Unit]
+Description=Hibernation Swap File
+Documentation=https://github.com/bakedbean/fedora-hypr
+# Created per machine by fh-setup-hibernation; without it this unit is skipped.
+ConditionPathExists=/var/swap/swapfile
+
+[Swap]
+What=/var/swap/swapfile
+
+[Install]
+WantedBy=swap.target
