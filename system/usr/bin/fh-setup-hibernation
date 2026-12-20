@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Create (or remove) the swap file hibernation needs. With it, closing the lid suspends and, two hours
+# later, hibernates; without it the machine only suspends. Nothing else is configured here: the swap unit,
+# the lid action and the delay ship in the image, and systemd records where to resume from in an EFI
+# variable, so no kernel argument is needed. Also reachable from fh-menu (Setup → Hibernation).
+set -uo pipefail
+
+dir=${FH_SWAP_DIR:-/var/swap}
+file=$dir/swapfile
+unit=var-swap-swapfile.swap
+lockdown=${FH_LOCKDOWN:-/sys/kernel/security/lockdown}
+
+usage() { echo "Usage: fh-setup-hibernation [--yes] [--remove]"; }
+say() { echo -e "\e[32m$*\e[0m"; }
+die() { echo -e "\e[31m$*\e[0m" >&2; exit 1; }
+
+yes=0 remove=0
+for arg in "$@"; do
+  case $arg in
+  --yes) yes=1 ;;
+  --remove) remove=1 ;;
+  -h | --help) usage; exit 0 ;;
+  *) usage >&2; exit 2 ;;
+  esac
+done
+
+((EUID == 0)) || exec sudo "$0" "$@"
+
+confirm() { ((yes)) || gum confirm "$1"; }
+# logind's own verdict: it checks the kernel, the swap and the space in it
+can_hibernate() {
+  [[ $(busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanSuspendThenHibernate 2>/dev/null) == 's "yes"' ]]
+}
+# an empty btrfs subvolume can be removed like a directory
+remove_dir() { rmdir "$dir" 2>/dev/null || btrfs subvolume delete "$dir" >/dev/null 2>&1 || true; }
+# SELinux lets logind and systemd-sleep use a swap file only with this label
+label() { ! selinuxenabled 2>/dev/null || chcon -t swapfile_t "$dir" "$1"; }
+
+if ((remove)); then
+  [[ -e $file ]] || { echo "Hibernation is not set up."; exit 0; }
+  confirm "Delete the hibernation swap file? The lid will then only suspend." || exit 1
+  systemctl stop "$unit" || die "Could not turn the swap file off; nothing was deleted."
+  rm -f "$file" || die "Could not delete $file."
+  remove_dir
+  if can_hibernate; then
+    say "The swap file is gone, but this machine has other swap on disk, so it still hibernates."
+  else
+    say "Hibernation is off: closing the lid only suspends."
+  fi
+  exit 0
+fi
+
+# Secure Boot puts the kernel in lockdown, which forbids hibernation.
+if [[ -r $lockdown ]] && ! grep -qF '[none]' "$lockdown"; then
+  die "The kernel is in lockdown mode, which does not allow hibernation. Turn Secure Boot off first."
+fi
+
+created=0
+# A swap file this run created must not outlive a failure: the swap unit would turn it on at the next boot.
+fail() {
+  if ((created)); then
+    systemctl stop "$unit" 2>/dev/null
+    rm -f "$file" && remove_dir || echo "Could not delete $file; run fh-setup-hibernation --remove." >&2
+  fi
+  die "$1"
+}
+
+if [[ ! -e $file ]]; then
+  fstype=$(findmnt -nvo FSTYPE --target "${dir%/*}") && dev=$(findmnt -nvo SOURCE --target "${dir%/*}") ||
+    die "Could not tell what ${dir%/*} is stored on."
+
+  # As large as the RAM, rounded up to whole GiB: the image is compressed, but may not shrink much.
+  gib=$(awk '/^MemTotal:/ { print int(($2 + 1048575) / 1048576) }' /proc/meminfo)
+  avail=$(df --output=avail -B1G "${dir%/*}" | tail -1)
+  ((avail >= gib + 10)) || die "Not enough disk space: $gib GiB plus 10 GiB to spare are needed, ${avail// /} GiB are free."
+
+  if ! lsblk -nsro TYPE "$dev" 2>/dev/null | grep -qx crypt; then
+    echo "This disk is not encrypted: while the machine hibernates, everything in memory"
+    echo -e "(passwords and keys included) can be read by anyone who takes the disk.\n"
+  fi
+  confirm "Create a $gib GiB swap file for hibernation?" || exit 1
+
+  # Built under another name, so an interrupted run never leaves something the swap unit would pick up.
+  new=$file.new
+  rm -f "$new"
+  if [[ $fstype == btrfs ]]; then
+    # its own subvolume: btrfs cannot snapshot one that holds an active swap file
+    rmdir "$dir" 2>/dev/null
+    if [[ ! -e $dir ]]; then
+      btrfs subvolume create "$dir" >/dev/null || die "Could not create $dir."
+    elif [[ $(stat -c %i "$dir") != 256 ]]; then # the inode of every subvolume's root, and of nothing else
+      die "$dir exists and is not a btrfs subvolume. Move it out of the way and try again."
+    fi
+    btrfs filesystem mkswapfile --size "${gib}g" "$new" >/dev/null
+  else
+    mkdir -p "$dir" && mkswap --file "$new" --size "${gib}G" >/dev/null
+  fi || { rm -f "$new"; die "Could not create the swap file."; }
+  chmod 700 "$dir" && chmod 600 "$new" && label "$new" && mv "$new" "$file" ||
+    { rm -f "$new"; remove_dir; die "Could not prepare the swap file."; }
+  created=1
+else
+  # `restorecon -R /var` undoes the label; running the script again repairs it
+  label "$file" || die "Could not set the SELinux label on $file."
+fi
+
+systemctl start "$unit" || fail "Could not turn the swap file on: see journalctl -u $unit"
+
+can_hibernate || fail "The system says it cannot hibernate: see journalctl -b -u systemd-logind"
+say "Hibernation is set up."
+echo "Closing the lid suspends, and hibernates after two hours on battery. To wake it up from"
+echo "hibernation press the power button. Save your work and try it once: systemctl hibernate"

@@ -83,6 +83,8 @@ check grep -qF 'fh.bind("XF86PowerOff", "Power menu", "fh-menu system", { locked
 check test -L /usr/lib/systemd/system/boot.automount
 check test "$(readlink /usr/lib/systemd/system/boot.automount)" = /dev/null
 check test "$(systemctl is-enabled boot.automount 2>/dev/null)" = masked
+# lid: suspend, then hibernate where fh-setup-hibernation made a swap file
+bash "$(dirname "$0")/hibernation_test.sh" || fail=1
 check grep -q pam_fprintd /etc/pam.d/system-auth
 check grep -q 'fingerprint:enabled = true' /etc/skel/.config/hypr/hyprlock.conf
 check zsh -lc 'test "$FH_PATH" = /usr/share/fedora-hypr'
